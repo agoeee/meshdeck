@@ -1,0 +1,42 @@
+manifestVersion: 1
+id: agoeee-meshdeck
+name: MeshDeck
+tagline: A dashboard and client for your Meshtastic nodes over the network
+icon: https://raw.githubusercontent.com/agoeee/meshdeck/main/docs/icon.svg
+category: networking
+version: "0.1.0"
+port: 4404
+description: >-
+  MeshDeck connects to one or more Meshtastic nodes over TCP (WiFi or Ethernet,
+  port 4403) and gives you a full client and dashboard in the browser.
+
+
+  Chat on channels and in direct messages with delivery receipts, browse every
+  node on a live map, run traceroutes and request positions or telemetry,
+  inspect each packet, and follow airtime, channel utilisation, noise floor and
+  traffic statistics over hours or days. Edit the device's radio and module
+  settings, owner, channels and keys, and share channels as a QR code or link.
+
+
+  Messages, packets, nodes and statistics are stored on your Umbrel, so the
+  history is still there when your browser is closed.
+
+
+  Your node must have WiFi or Ethernet enabled in its network settings. Add it
+  in MeshDeck with its IP address or hostname.
+developer: agoeee
+website: https://github.com/agoeee/meshdeck
+submitter: agoeee
+submission: https://github.com/agoeee/meshdeck
+repo: https://github.com/agoeee/meshdeck
+support: https://github.com/agoeee/meshdeck/issues
+gallery:
+  - https://raw.githubusercontent.com/agoeee/meshdeck/main/docs/1.png
+  - https://raw.githubusercontent.com/agoeee/meshdeck/main/docs/2.png
+  - https://raw.githubusercontent.com/agoeee/meshdeck/main/docs/3.png
+releaseNotes: >-
+  First release.
+dependencies: []
+path: ""
+defaultUsername: ""
+defaultPassword: ""

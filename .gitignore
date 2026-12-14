@@ -1,0 +1,9 @@
+node_modules/
+server/internal/web/dist/*
+!server/internal/web/dist/.gitkeep
+!agoeee-meshdeck/data/.gitkeep
+/server/data/
+*.db
+*.db-*
+/meshdeck
+/fakenode

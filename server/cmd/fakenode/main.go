@@ -1,0 +1,146 @@
+// Command fakenode is a development aid: a fake Meshtastic node on TCP (like a WiFi board on port
+// 4403) that makes up mesh traffic, so the GUI can be built and tried without a radio.
+package main
+
+import (
+	"flag"
+	"fmt"
+	"log"
+	"math"
+	"math/rand/v2"
+	"net"
+	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	pb "meshdeck/api/meshtastic"
+	"meshdeck/internal/mtclient/mtclienttest"
+)
+
+type sim struct {
+	num        uint32
+	long, shrt string
+	hw         pb.HardwareModel
+	lat, lon   float64
+	battery    uint32
+}
+
+var names = []struct{ long, short string }{
+	{"Arthur's Seat", "ARTH"}, {"Leith Docks", "LETH"}, {"Pentland Hut", "PENT"}, {"Portobello Base", "PORT"},
+	{"Calton Hill", "CALT"}, {"Musselburgh", "MUSS"}, {"Dalkeith Rover", "DALK"}, {"Queensferry", "QFRY"},
+	{"Livingston", "LIVI"}, {"North Berwick Law", "NBLW"}, {"Burntisland Links", "BURN"}, {"Kirkcaldy", "KIRK"},
+	{"Penicuik Mobile", "PENI"}, {"Cramond Is.", "CRAM"}, {"Gorgie Solar", "GORG"}, {"Haddington", "HADD"},
+	{"Bathgate", "BATH"}, {"Dunbar Harbour", "DUNB"}, {"Peebles Hill", "PEEB"}, {"Linlithgow", "LINL"},
+	{"Tranent", "TRAN"}, {"Roslin Glen", "ROSL"}, {"Balerno", "BALE"}, {"Bo'ness", "BONS"},
+}
+var hws = []pb.HardwareModel{pb.HardwareModel_HELTEC_V3, pb.HardwareModel_RAK4631, pb.HardwareModel_TBEAM, pb.HardwareModel_T_ECHO, pb.HardwareModel_STATION_G2, pb.HardwareModel_HELTEC_WIRELESS_TRACKER}
+var chatter = []string{"Morning all, signal good from here", "Anyone hearing the new repeater?", "Testing 1 2 3", "Solar node back up after the storm",
+	"SNR is great tonight", "Heading up the hill with a T-Echo", "👍", "Copy that", "Is the MQTT bridge still running?", "Nice one, heard you via 2 hops"}
+
+func main() {
+	addr := flag.String("listen", "127.0.0.1:4403", "TCP address to serve the node on")
+	flag.Parse()
+	n := mtclienttest.New(0x3f0a91c2)
+	n.Update(func(s *mtclienttest.State) {
+		s.Owner.LongName, s.Owner.ShortName = "Umbrel Base", "UMBR"
+		s.Owner.HwModel = pb.HardwareModel_STATION_G2
+		s.Channels = append(s.Channels[:1], &pb.Channel{Index: 1, Role: pb.Channel_SECONDARY, Settings: &pb.ChannelSettings{Name: "Lothians", Psk: make([]byte, 16)}})
+		for len(s.Channels) < 8 {
+			s.Channels = append(s.Channels, &pb.Channel{Index: int32(len(s.Channels)), Role: pb.Channel_DISABLED, Settings: &pb.ChannelSettings{}})
+		}
+	})
+	var nodes []*sim
+	for i, nm := range names {
+		nodes = append(nodes, &sim{num: 0x10000000 + uint32(i)*0x1111, long: nm.long, shrt: nm.short, hw: hws[i%len(hws)],
+			lat: 55.95 + (rand.Float64()-0.5)*0.35, lon: -3.19 + (rand.Float64()-0.5)*0.7, battery: uint32(40 + rand.IntN(61))})
+	}
+	l, err := net.Listen("tcp", *addr)
+	if err != nil {
+		log.Fatal(err)
+	}
+	log.Printf("fake Meshtastic node !%08x on %s", n.Num(), *addr)
+	go n.Serve(l)
+
+	id := uint32(1000)
+	pkt := func(from *sim, to uint32, ch uint32, port pb.PortNum, payload []byte) *pb.MeshPacket {
+		id++
+		hs := uint32(3)
+		hl := uint32(rand.IntN(4))
+		rssi := int32(-125 + rand.IntN(60))
+		return &pb.MeshPacket{From: from.num, To: to, Channel: ch, Id: id, HopStart: hs, HopLimit: hl, RxTime: proto.Uint32(uint32(time.Now().Unix())),
+			RxSnr: float32(math.Round((rand.Float64()*22-15)*4) / 4), RxRssi: &rssi,
+			PayloadVariant: &pb.MeshPacket_Decoded{Decoded: &pb.Data{Portnum: port, Payload: payload}}}
+	}
+	start := time.Now()
+	dials := 0
+	var rx, tx, dupe, relay uint32
+	for i := 0; ; i++ {
+		time.Sleep(time.Duration(800+rand.IntN(2500)) * time.Millisecond)
+		if d := n.Dials(); d != dials {
+			// A client (re)connected: introduce everyone, as a node DB would.
+			dials = d
+			time.Sleep(time.Second)
+			for _, s := range nodes {
+				u, _ := proto.Marshal(&pb.User{Id: fmt.Sprintf("!%08x", s.num), LongName: s.long, ShortName: s.shrt, HwModel: s.hw, PublicKey: make([]byte, 32)})
+				n.Deliver(pkt(s, 0xffffffff, 0, pb.PortNum_NODEINFO_APP, u))
+				la, lo := int32(s.lat*1e7), int32(s.lon*1e7)
+				b, _ := proto.Marshal(&pb.Position{LatitudeI: &la, LongitudeI: &lo, Time: uint32(time.Now().Unix())})
+				n.Deliver(pkt(s, 0xffffffff, 0, pb.PortNum_POSITION_APP, b))
+			}
+		}
+		s := nodes[rand.IntN(len(nodes))]
+		rx++
+		switch r := rand.IntN(100); {
+		case r < 30:
+			s.lat += (rand.Float64() - 0.5) * 0.002
+			s.lon += (rand.Float64() - 0.5) * 0.002
+			la, lo, alt := int32(s.lat*1e7), int32(s.lon*1e7), int32(20+rand.IntN(300))
+			b, _ := proto.Marshal(&pb.Position{LatitudeI: &la, LongitudeI: &lo, Altitude: &alt, Time: uint32(time.Now().Unix())})
+			n.Deliver(pkt(s, 0xffffffff, 0, pb.PortNum_POSITION_APP, b))
+		case r < 60:
+			v := 3.3 + float32(s.battery)/100
+			cu, au := float32(2+rand.Float64()*18), float32(rand.Float64()*4)
+			b, _ := proto.Marshal(&pb.Telemetry{Time: uint32(time.Now().Unix()), Variant: &pb.Telemetry_DeviceMetrics{DeviceMetrics: &pb.DeviceMetrics{
+				BatteryLevel: &s.battery, Voltage: &v, ChannelUtilization: &cu, AirUtilTx: &au}}})
+			n.Deliver(pkt(s, 0xffffffff, 0, pb.PortNum_TELEMETRY_APP, b))
+		case r < 70:
+			u, _ := proto.Marshal(&pb.User{Id: fmt.Sprintf("!%08x", s.num), LongName: s.long, ShortName: s.shrt, HwModel: s.hw, PublicKey: make([]byte, 32)})
+			n.Deliver(pkt(s, 0xffffffff, 0, pb.PortNum_NODEINFO_APP, u))
+		case r < 80:
+			ch := uint32(0)
+			if rand.IntN(3) == 0 {
+				ch = 1
+			}
+			n.Deliver(pkt(s, 0xffffffff, ch, pb.PortNum_TEXT_MESSAGE_APP, []byte(chatter[rand.IntN(len(chatter))])))
+		case r < 83:
+			n.Deliver(pkt(s, n.Num(), 0, pb.PortNum_TEXT_MESSAGE_APP, []byte("Hi Umbrel, are you receiving me?")))
+		case r < 90:
+			b, _ := proto.Marshal(&pb.NeighborInfo{NodeId: s.num})
+			n.Deliver(pkt(s, 0xffffffff, 0, pb.PortNum_NEIGHBORINFO_APP, b))
+		default:
+			t := float32(8 + rand.Float64()*8)
+			h := float32(60 + rand.Float64()*30)
+			p := float32(990 + rand.Float64()*30)
+			b, _ := proto.Marshal(&pb.Telemetry{Variant: &pb.Telemetry_EnvironmentMetrics{EnvironmentMetrics: &pb.EnvironmentMetrics{Temperature: &t, RelativeHumidity: &h, BarometricPressure: &p}}})
+			n.Deliver(pkt(s, 0xffffffff, 0, pb.PortNum_TELEMETRY_APP, b))
+		}
+		if rand.IntN(3) == 0 {
+			dupe++
+		}
+		if rand.IntN(4) == 0 {
+			relay++
+			tx++
+		}
+		if i%5 == 0 {
+			cu, au := float32(4+rand.Float64()*14), float32(1+rand.Float64()*3)
+			b, _ := proto.Marshal(&pb.Telemetry{Variant: &pb.Telemetry_LocalStats{LocalStats: &pb.LocalStats{
+				UptimeSeconds: uint32(time.Since(start).Seconds()) + 5000, ChannelUtilization: cu, AirUtilTx: au,
+				NumPacketsTx: tx + 40, NumPacketsRx: rx + 900, NumPacketsRxBad: rx / 40, NumOnlineNodes: uint32(len(nodes)),
+				NumTotalNodes: uint32(len(nodes) + 6), NumRxDupe: dupe + 300, NumTxRelay: relay + 90, NumTxRelayCanceled: relay / 4, NoiseFloor: int32(-121 + rand.IntN(6))}}})
+			self := &sim{num: n.Num()}
+			p := pkt(self, n.Num(), 0, pb.PortNum_TELEMETRY_APP, b)
+			p.RxRssi, p.RxSnr, p.HopStart, p.HopLimit = nil, 0, 0, 0
+			n.Deliver(p)
+		}
+	}
+}

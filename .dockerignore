@@ -1,0 +1,7 @@
+**/node_modules
+server/internal/web/dist
+server/data
+.git
+.github
+agoeee-meshdeck
+docs
