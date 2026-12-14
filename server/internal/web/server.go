@@ -74,6 +74,15 @@ func (s *Server) Handler() http.Handler {
 	api("PUT /api/v1/devices/{id}/owner", s.setOwner)
 	api("PUT /api/v1/devices/{id}/fixed-position", s.fixedPosition)
 
+	api("GET /api/v1/devices/{id}/discovery", s.discovery)
+	api("POST /api/v1/devices/{id}/discovery", s.startDiscovery)
+	api("DELETE /api/v1/devices/{id}/discovery", s.cancelDiscovery)
+	api("GET /api/v1/devices/{id}/discovery/{sid}", s.discoverySession)
+	api("DELETE /api/v1/devices/{id}/discovery/{sid}", s.deleteDiscovery)
+	api("POST /api/v1/devices/{id}/discovery/{sid}/apply", s.applyDiscovery)
+	api("POST /api/v1/devices/{id}/beacons/{key}/join", s.joinBeacon)
+	api("DELETE /api/v1/devices/{id}/beacons/{key}", s.forgetBeacon)
+
 	api("GET /api/v1/packets", s.packets)
 	api("GET /api/v1/devices/{id}/stats", s.stats)
 	api("GET /api/v1/logs", func(w http.ResponseWriter, r *http.Request) (any, error) {
@@ -117,6 +126,8 @@ func writeErr(w http.ResponseWriter, err error) {
 		status = http.StatusNotFound
 	case errors.Is(err, core.ErrOffline):
 		status = http.StatusServiceUnavailable
+	case errors.Is(err, core.ErrScanning):
+		status = http.StatusConflict
 	}
 	writeJSON(w, status, map[string]string{"error": err.Error()})
 }

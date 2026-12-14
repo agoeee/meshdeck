@@ -48,8 +48,8 @@ func NewManager(ctx context.Context, st *store.Store, bus *Bus, logs *Logs) (*Ma
 	return m, nil
 }
 
-func (m *Manager) Bus() *Bus          { return m.bus }
-func (m *Manager) Logs() *Logs        { return m.logs }
+func (m *Manager) Bus() *Bus           { return m.bus }
+func (m *Manager) Logs() *Logs         { return m.logs }
 func (m *Manager) Store() *store.Store { return m.store }
 
 // housekeeping publishes every status periodically and prunes old rows.

@@ -3,7 +3,7 @@
 // against the region's duty cycle, and its device role.
 import { computed, ref } from 'vue'
 import { useRoute } from 'vue-router'
-import { Menu, Monitor, Moon, Sun } from '@lucide/vue'
+import { Menu, Monitor, Moon, Radar, Sun } from '@lucide/vue'
 import { api, dev } from '@/api/client'
 import type { ConfigValues } from '@/api/types'
 import { current, live } from '@/store/live'
@@ -102,6 +102,10 @@ const stateText = (s: string) => (s === 'connected' ? 'connected' : s === 'conne
           </div>
         </div>
       </template>
+
+      <RouterLink v-if="d.scanning" to="/discovery" class="chip bg-warn/15 text-warn" title="The node is retuned for a mesh discovery scan; its own settings come back when the scan ends">
+        <Radar class="size-3.5" />Discovery scan running
+      </RouterLink>
 
       <div class="ml-auto flex items-center gap-2">
         <template v-if="d.node">

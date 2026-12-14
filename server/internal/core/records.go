@@ -18,30 +18,30 @@ const Broadcast = 0xffffffff
 
 // Packet is one packet as the GUI shows it.
 type Packet struct {
-	Seq       int64    `json:"seq"`
-	Device    string   `json:"device"`
-	Time      int64    `json:"time"`
-	Direction string   `json:"direction"` // rx | tx
-	Kind      string   `json:"kind"`      // delivered | ours | local | undecryptable
-	ID        uint32   `json:"id"`
-	From      string   `json:"from"`
-	To        string   `json:"to"`
-	Channel   int      `json:"channel"`
-	ChannelName string `json:"channel_name"`
-	Port      string   `json:"port"`
-	HopLimit  uint32   `json:"hop_limit"`
-	HopStart  uint32   `json:"hop_start"`
-	WantAck   bool     `json:"want_ack"`
-	ViaMQTT   bool     `json:"via_mqtt"`
-	NextHop   uint32   `json:"next_hop"`
-	RelayNode uint32   `json:"relay_node"`
-	RSSI      *int32   `json:"rssi"`
-	SNR       *float32 `json:"snr"`
-	Size      int      `json:"size"`
-	PKI       bool     `json:"pki"`
-	Summary   string   `json:"summary"`
-	Payload   any      `json:"payload"`
-	RequestID uint32   `json:"request_id,omitempty"`
+	Seq         int64    `json:"seq"`
+	Device      string   `json:"device"`
+	Time        int64    `json:"time"`
+	Direction   string   `json:"direction"` // rx | tx
+	Kind        string   `json:"kind"`      // delivered | ours | local | undecryptable
+	ID          uint32   `json:"id"`
+	From        string   `json:"from"`
+	To          string   `json:"to"`
+	Channel     int      `json:"channel"`
+	ChannelName string   `json:"channel_name"`
+	Port        string   `json:"port"`
+	HopLimit    uint32   `json:"hop_limit"`
+	HopStart    uint32   `json:"hop_start"`
+	WantAck     bool     `json:"want_ack"`
+	ViaMQTT     bool     `json:"via_mqtt"`
+	NextHop     uint32   `json:"next_hop"`
+	RelayNode   uint32   `json:"relay_node"`
+	RSSI        *int32   `json:"rssi"`
+	SNR         *float32 `json:"snr"`
+	Size        int      `json:"size"`
+	PKI         bool     `json:"pki"`
+	Summary     string   `json:"summary"`
+	Payload     any      `json:"payload"`
+	RequestID   uint32   `json:"request_id,omitempty"`
 }
 
 func portName(p pb.PortNum) string {

@@ -3,7 +3,7 @@
 // brand, a card for the devices (here: network nodes), then the navigation.
 import { computed } from 'vue'
 import {
-  Activity, ChartColumn, Layers, LayoutDashboard, MapPinned, MessagesSquare, Plus, RadioTower, ScrollText, Settings2, X,
+  Activity, ChartColumn, Layers, LayoutDashboard, MapPinned, MessagesSquare, Plus, RadioTower, Radar, ScrollText, Settings2, X,
 } from '@lucide/vue'
 import Logo from '@/components/ui/Logo.vue'
 import Sparkline from '@/components/charts/Sparkline.vue'
@@ -24,6 +24,7 @@ const groups = computed(() => [
       { to: '/chat', name: 'chat', label: 'Chat', icon: MessagesSquare, badge: current.value?.unread || undefined },
       { to: '/nodes', name: 'nodes', label: 'Nodes & map', icon: MapPinned, count: nodeCount.value || undefined },
       { to: '/channels', name: 'channels', label: 'Channels', icon: Layers },
+      { to: '/discovery', name: 'discovery', label: 'Mesh discovery', icon: Radar, badge: current.value?.scanning ? '•' : undefined },
     ],
   },
   {

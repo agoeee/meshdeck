@@ -109,6 +109,7 @@ type Status struct {
 	Nodes      int         `json:"nodes"`
 	Online     int         `json:"online"` // heard in the last 2 h
 	Channels   []ChanBrief `json:"channels"`
+	Scanning   bool        `json:"scanning"` // a mesh discovery scan has the node retuned
 }
 
 type NodeBrief struct {
@@ -196,6 +197,9 @@ type Device struct {
 	lastSampled time.Time
 	counters    Counters
 	pending     map[uint32]pending
+	ctx         context.Context // the connection's lifetime
+	scan        *scanRun        // mesh discovery in progress
+	restoring   bool            // putting settings back after an interrupted scan
 }
 
 func newDevice(m *Manager, cfg store.Device) *Device {
@@ -214,7 +218,9 @@ func newDevice(m *Manager, cfg store.Device) *Device {
 
 func (d *Device) ID() string { return d.cfg.ID }
 
-func (d *Device) logf(level, format string, args ...any) { d.m.logs.Add(level, d.cfg.ID, format, args...) }
+func (d *Device) logf(level, format string, args ...any) {
+	d.m.logs.Add(level, d.cfg.ID, format, args...)
+}
 
 func (d *Device) setState(state, errText string) {
 	d.mu.Lock()
@@ -234,6 +240,9 @@ func (d *Device) start(parent context.Context) {
 	}
 	ctx, cancel := context.WithCancel(parent)
 	d.cancel = cancel
+	d.mu.Lock()
+	d.ctx = ctx
+	d.mu.Unlock()
 	d.done = make(chan struct{})
 	d.client = mtclient.New(mtclient.Options{
 		Address:        d.cfg.Address,
@@ -279,6 +288,12 @@ func (d *Device) start(parent context.Context) {
 func (d *Device) stop() {
 	if d.cancel != nil {
 		d.cancel()
+		if r := d.activeScan(); r != nil {
+			select { // let the scan record that it was interrupted
+			case <-r.done:
+			case <-time.After(5 * time.Second):
+			}
+		}
 		_ = d.client.Close()
 		<-d.done
 		d.cancel = nil
@@ -334,6 +349,7 @@ func (d *Device) onConfigured() {
 	d.m.bus.Publish("nodes", map[string]any{"device": d.cfg.ID})
 	d.m.bus.Publish("channels", map[string]any{"device": d.cfg.ID})
 	go d.requestLocalStats()
+	go d.resumeRestore()
 }
 
 // refreshSnap re-reads the client's mirror (after config or channel changes).
@@ -444,6 +460,9 @@ func (d *Device) onPacket(p *pb.MeshPacket) {
 	d.mu.Unlock()
 
 	data := p.GetDecoded()
+	if r := d.activeScan(); r != nil {
+		r.packet(p)
+	}
 	if data != nil && data.GetPortnum() == pb.PortNum_ADMIN_APP {
 		return // our own admin traffic: nothing to show
 	}
@@ -464,6 +483,8 @@ func (d *Device) onPacket(p *pb.MeshPacket) {
 		d.onTelemetry(p, data, me)
 	case pb.PortNum_TRACEROUTE_APP:
 		d.onTraceroute(p, data)
+	case pb.PortNum_MESH_BEACON_APP:
+		d.onBeacon(p, data)
 	}
 }
 
@@ -604,6 +625,11 @@ func (d *Device) onTelemetry(p *pb.MeshPacket, data *pb.Data, me uint32) {
 	from := p.GetFrom()
 	if from != 0 && from != me {
 		return // other nodes: noteHeard already applied it
+	}
+	if ls := t.GetLocalStats(); ls != nil {
+		if r := d.activeScan(); r != nil {
+			r.localStats(ls)
+		}
 	}
 	now := time.Now()
 	d.mu.Lock()
@@ -863,7 +889,7 @@ func (d *Device) Status() Status {
 	defer d.mu.Unlock()
 	st := Status{ID: d.cfg.ID, Name: d.cfg.Name, Address: d.cfg.Address, Enabled: d.cfg.Enabled, State: d.state,
 		Connected: d.state == "connected", Error: d.lastErr, Reconnects: d.reconnects, Since: d.since.UnixMilli(),
-		Counters: d.counters, Nodes: len(d.nodes), Stats: d.latest}
+		Counters: d.counters, Nodes: len(d.nodes), Stats: d.latest, Scanning: d.scan != nil || d.restoring}
 	cut := time.Now().Add(-2 * time.Hour).Unix()
 	for _, n := range d.nodes {
 		if !n.Local && n.LastHeard >= cut {

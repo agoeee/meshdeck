@@ -4,7 +4,7 @@ name: MeshDeck
 tagline: A dashboard and client for your Meshtastic nodes over the network
 icon: https://raw.githubusercontent.com/agoeee/meshdeck/main/docs/icon.svg
 category: networking
-version: "0.1.0"
+version: "0.2.0"
 port: 4404
 description: >-
   MeshDeck connects to one or more Meshtastic nodes over TCP (WiFi or Ethernet,
@@ -16,6 +16,9 @@ description: >-
   inspect each packet, and follow airtime, channel utilisation, noise floor and
   traffic statistics over hours or days. Edit the device's radio and module
   settings, owner, channels and keys, and share channels as a QR code or link.
+  Local mesh discovery retunes the node through the modem presets, listens on
+  each, and ranks them by how busy they are, so you can find the meshes around
+  you; the node's own settings are put back afterwards.
 
 
   Messages, packets, nodes and statistics are stored on your Umbrel, so the
@@ -35,7 +38,10 @@ gallery:
   - https://raw.githubusercontent.com/agoeee/meshdeck/main/docs/2.png
   - https://raw.githubusercontent.com/agoeee/meshdeck/main/docs/3.png
 releaseNotes: >-
-  First release.
+  Local mesh discovery, as in the Meshtastic apps: scan the modem presets (and
+  meshes advertised by mesh beacons) to see which are active around your node,
+  ranked by nodes heard, with a map, a report, and one click to switch. The scan
+  runs on your Umbrel, so you can close the page while it runs.
 dependencies: []
 path: ""
 defaultUsername: ""

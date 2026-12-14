@@ -76,6 +76,20 @@ CREATE TABLE IF NOT EXISTS samples (
 	json TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS samples_device_time ON samples(device, time);
+CREATE TABLE IF NOT EXISTS discoveries (
+	id TEXT PRIMARY KEY,
+	device TEXT NOT NULL,
+	started INTEGER NOT NULL,
+	json TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS discoveries_device ON discoveries(device, started);
+CREATE TABLE IF NOT EXISTS beacons (
+	device TEXT NOT NULL,
+	key TEXT NOT NULL,
+	time INTEGER NOT NULL,
+	json TEXT NOT NULL,
+	PRIMARY KEY (device, key)
+);
 `
 
 // Open opens (creating if needed) the database at path.
@@ -135,7 +149,7 @@ func (s *Store) DeleteDevice(id string) error {
 		return err
 	}
 	defer tx.Rollback()
-	for _, t := range []string{"devices WHERE id", "messages WHERE device", "packets WHERE device", "nodes WHERE device", "samples WHERE device"} {
+	for _, t := range []string{"devices WHERE id", "messages WHERE device", "packets WHERE device", "nodes WHERE device", "samples WHERE device", "discoveries WHERE device", "beacons WHERE device"} {
 		if _, err := tx.Exec("DELETE FROM "+t+" = ?", id); err != nil {
 			return err
 		}
@@ -546,5 +560,84 @@ func (s *Store) Prune(now time.Time) error {
 		return err
 	}
 	_, err := s.db.Exec(`DELETE FROM samples WHERE time < ?`, now.Add(-SampleRetention).UnixMilli())
+	return err
+}
+
+// ------------------------------------------------------------------ discovery scans
+
+func (s *Store) PutDiscovery(id, device string, started int64, v any) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec(`INSERT INTO discoveries (id, device, started, json) VALUES (?, ?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET json = excluded.json`, id, device, started, string(b))
+	return err
+}
+
+// Discoveries lists a device's scans, newest first.
+func (s *Store) Discoveries(device string, limit int) ([]json.RawMessage, error) {
+	rows, err := s.db.Query(`SELECT json FROM discoveries WHERE device = ? ORDER BY started DESC LIMIT ?`, device, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []json.RawMessage{}
+	for rows.Next() {
+		var j string
+		if err := rows.Scan(&j); err != nil {
+			return nil, err
+		}
+		out = append(out, json.RawMessage(j))
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) Discovery(device, id string) (json.RawMessage, error) {
+	var j string
+	err := s.db.QueryRow(`SELECT json FROM discoveries WHERE device = ? AND id = ?`, device, id).Scan(&j)
+	if err != nil {
+		return nil, err
+	}
+	return json.RawMessage(j), nil
+}
+
+func (s *Store) DeleteDiscovery(device, id string) error {
+	_, err := s.db.Exec(`DELETE FROM discoveries WHERE device = ? AND id = ?`, device, id)
+	return err
+}
+
+// ------------------------------------------------------------------ mesh beacons
+
+func (s *Store) PutBeacon(device, key string, t int64, v any) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec(`INSERT INTO beacons (device, key, time, json) VALUES (?, ?, ?, ?)
+		ON CONFLICT(device, key) DO UPDATE SET time = excluded.time, json = excluded.json`, device, key, t, string(b))
+	return err
+}
+
+// Beacons lists the beacons a device has heard, newest first.
+func (s *Store) Beacons(device string) ([]json.RawMessage, error) {
+	rows, err := s.db.Query(`SELECT json FROM beacons WHERE device = ? ORDER BY time DESC LIMIT 100`, device)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []json.RawMessage{}
+	for rows.Next() {
+		var j string
+		if err := rows.Scan(&j); err != nil {
+			return nil, err
+		}
+		out = append(out, json.RawMessage(j))
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) DeleteBeacon(device, key string) error {
+	_, err := s.db.Exec(`DELETE FROM beacons WHERE device = ? AND key = ?`, device, key)
 	return err
 }

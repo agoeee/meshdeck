@@ -2,7 +2,7 @@
 import { computed, markRaw, reactive, shallowRef, watch } from 'vue'
 import { API_BASE, api, dev } from '@/api/client'
 import { toast } from '@/composables/toast'
-import type { DeviceStatus, LogLine, MeshNode, Message, Packet, Sample, TracerouteEvent } from '@/api/types'
+import type { Beacon, DeviceStatus, Discovery, LogLine, MeshNode, Message, Packet, Sample, TracerouteEvent } from '@/api/types'
 
 const PACKET_BUFFER = 400
 const LOG_BUFFER = 1500
@@ -67,6 +67,8 @@ const listeners = {
   traceroute: new Set<Handler<TracerouteEvent>>(),
   sample: new Set<Handler<{ device: string; sample: Sample }>>(),
   channels: new Set<Handler<{ device: string }>>(),
+  discovery: new Set<Handler<{ device: string; session: Discovery }>>(),
+  beacon: new Set<Handler<{ device: string; beacon: Beacon }>>(),
   /** The event stream reconnected after a pause: views that load their own data should reload. */
   resync: new Set<Handler<void>>(),
 }
@@ -188,6 +190,19 @@ export function connect() {
   es.addEventListener('channels', (e) => {
     const d = parse<{ device: string }>(e)
     if (d) listeners.channels.forEach((fn) => fn(d))
+  })
+  es.addEventListener('discovery', (e) => {
+    const d = parse<{ device: string; session: Discovery }>(e)
+    if (d) listeners.discovery.forEach((fn) => fn(d))
+  })
+  es.addEventListener('beacon', (e) => {
+    const d = parse<{ device: string; beacon: Beacon }>(e)
+    if (!d) return
+    listeners.beacon.forEach((fn) => fn(d))
+    const b = d.beacon
+    if (d.device === current.value?.id && (b.preset || b.channel_name)) {
+      toast(`Mesh beacon from ${b.from_name || b.from}: ${b.channel_name ? `${b.preset_name} · ${b.channel_name}` : b.preset_name}`, 'info', 8000)
+    }
   })
   es.addEventListener('message', (e) => {
     const m = parse<Message>(e)

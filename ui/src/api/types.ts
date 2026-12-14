@@ -67,6 +67,8 @@ export interface DeviceStatus {
   } | null
   lora: LoRa | null
   stats: Sample | null
+  /** A mesh discovery scan has the node retuned. */
+  scanning: boolean
   counters: { rx: number; tx: number; msgs_in: number; msgs_out: number; ack_ok: number; ack_fail: number }
   unread: number
   nodes: number
@@ -217,4 +219,108 @@ export interface Stats {
   buckets: { time: number; rx: number; tx: number }[]
   top_senders: { from: string; count: number }[]
   samples: Sample[]
+}
+
+// ------------------------------------------------------------------ local mesh discovery
+
+export interface DiscNode {
+  num: number
+  node_id: string
+  long_name: string
+  short_name: string
+  packets: number
+  hops: number | null
+  snr: number | null
+  rssi: number | null
+  lat: number | null
+  lon: number | null
+  last_heard: number
+  encrypted: boolean
+}
+
+export type DiscStatus = 'pending' | 'tuning' | 'dwelling' | 'done' | 'partial' | 'failed' | 'skipped'
+
+export interface DiscResult {
+  key: string
+  preset: string
+  preset_name: string
+  channel_name?: string
+  beacon_key?: string
+  frequency_mhz: number
+  status: DiscStatus
+  error?: string
+  started: number
+  ended: number
+  nodes: number
+  direct: number
+  relayed: number
+  neighbors: number
+  packets: number
+  unique: number
+  undecryptable: number
+  recent_nodes?: number
+  radio_rx: number | null
+  radio_bad: number | null
+  radio_dupe: number | null
+  channel_util: number | null
+  air_util_tx: number | null
+  noise_floor: number | null
+  median_snr: number | null
+  median_rssi: number | null
+  heard_nodes: DiscNode[]
+  rank: number
+}
+
+export interface Discovery {
+  id: string
+  device: string
+  mode: 'scan' | 'analyze'
+  state: 'running' | 'restoring' | 'done' | 'cancelled' | 'failed'
+  stage: string
+  error?: string
+  started: number
+  ended: number
+  dwell_s: number
+  current: number
+  stage_ends: number
+  region: string
+  home: { preset_name: string; channel_name: string; frequency_mhz: number } | null
+  changed: boolean
+  restored: boolean
+  results: DiscResult[]
+  best: number
+  summary: string
+}
+
+export interface PresetOption {
+  preset: string
+  name: string
+  frequency_mhz: number
+  bw_khz: number
+  sf: number
+  current: boolean
+}
+
+export interface Beacon {
+  key: string
+  from: string
+  from_num: number
+  from_name: string
+  time: number
+  message: string
+  region?: string
+  preset?: string
+  preset_name: string
+  channel_name?: string
+  psk_kind?: string
+  frequency_mhz: number
+  region_ok: boolean
+  joined: boolean
+}
+
+export interface DiscoveryPage {
+  presets: PresetOption[]
+  beacons: Beacon[]
+  active: Discovery | null
+  history: Discovery[]
 }

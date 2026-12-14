@@ -8,6 +8,7 @@ This repository is also an Umbrel community app store.
 - **Several nodes.** Add as many TCP nodes as you like and switch between them in the sidebar.
 - **Chat.** Channels and direct messages, with replies, reactions, delivery receipts and unread counts.
 - **Nodes and map.** Every node heard, on a list and a map. From a node you can run a traceroute, request its position or user info, and mark it as favourite or ignored.
+- **Local mesh discovery.** Retune the node through the modem presets, listen on each, and rank them by nodes heard, neighbour diversity, packets and signal, as the Meshtastic apps do. Meshes advertised by mesh beacons can be scanned too. The node's own LoRa settings and primary channel are saved first and put back afterwards, even if the scan is cancelled or MeshDeck restarts. There's also a one-minute check of the current preset that changes nothing.
 - **Channels.** Edit the eight channel slots and their keys, share them as a QR code or link, and import a channel link.
 - **Configuration.** Every radio and module setting, read from the device's own protobuf schema, plus owner, fixed position, reboot, shutdown and reset.
 - **Packets, statistics and logs.** A live packet table with full decode, airtime and channel utilisation, noise floor, traffic by port and the top senders.

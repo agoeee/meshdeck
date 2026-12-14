@@ -167,6 +167,9 @@ var valueParse = protojson.UnmarshalOptions{DiscardUnknown: true}
 
 // SetSection writes one config or module-config section to the device.
 func (d *Device) SetSection(group, key string, raw json.RawMessage) error {
+	if err := d.notScanning(); err != nil {
+		return err
+	}
 	var outer proto.Message
 	switch group {
 	case "config":
@@ -330,6 +333,9 @@ func parsePSK(s string) ([]byte, error) {
 
 // SetChannel writes one channel slot.
 func (d *Device) SetChannel(index int, in ChannelInput) error {
+	if err := d.notScanning(); err != nil {
+		return err
+	}
 	if index < 0 || index > 7 {
 		return errors.New("bad channel index")
 	}
@@ -390,6 +396,9 @@ func (d *Device) ChannelURL(includeSecondary bool) (string, error) {
 // ImportChannels applies a meshtastic.org/e/# link: replace sets every slot (and the LoRa
 // settings) from it; add appends its channels to free secondary slots.
 func (d *Device) ImportChannels(url string, replace bool) error {
+	if err := d.notScanning(); err != nil {
+		return err
+	}
 	frag := url
 	if i := strings.LastIndex(url, "#"); i >= 0 {
 		frag = url[i+1:]
@@ -466,6 +475,9 @@ func (d *Device) ImportChannels(url string, replace bool) error {
 
 // Action runs a device-level admin action.
 func (d *Device) Action(name string) error {
+	if err := d.notScanning(); err != nil {
+		return err
+	}
 	var m *pb.AdminMessage
 	switch name {
 	case "reboot":
