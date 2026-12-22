@@ -195,10 +195,7 @@ func (c *collector) packet(p *pb.MeshPacket) {
 		return // our own traffic, or not heard over the air
 	}
 	c.packets++
-	key := uint64(from)<<32 | uint64(p.GetId())
-	if !c.seen[key] {
-		c.seen[key] = true
-	}
+	c.seen[uint64(from)<<32|uint64(p.GetId())] = true
 	enc := p.GetEncrypted() != nil
 	if enc {
 		c.undecryptable++
@@ -238,10 +235,10 @@ func (c *collector) packet(p *pb.MeshPacket) {
 }
 
 func (c *collector) localStats(ls *pb.LocalStats) {
-	if c.first == nil {
-		c.first = proto.Clone(ls).(*pb.LocalStats)
-	}
 	c.last = proto.Clone(ls).(*pb.LocalStats)
+	if c.first == nil {
+		c.first = c.last // one reading says nothing about how much was received meanwhile
+	}
 	c.chUtil = append(c.chUtil, float64(ls.GetChannelUtilization()))
 	c.airTx = append(c.airTx, float64(ls.GetAirUtilTx()))
 	if nf := ls.GetNoiseFloor(); nf != 0 {
@@ -352,9 +349,11 @@ func (r *scanRun) localStats(ls *pb.LocalStats) {
 	r.mu.Unlock()
 }
 
-// notScanning refuses settings changes while a scan has the node retuned.
+// notScanning refuses settings changes while a scan has the node retuned, or its own settings are being put back.
 func (d *Device) notScanning() error {
-	if d.activeScan() != nil {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.scan != nil || d.restoring {
 		return ErrScanning
 	}
 	return nil
@@ -382,8 +381,8 @@ func (d *Device) DiscoveryPresets() []PresetOption {
 	out := []PresetOption{}
 	for _, p := range presetOrder {
 		rp, err := phy.Resolve(phy.Options{Region: lc.GetRegion().String(), Preset: p})
-		if err != nil || rp.NumSlots < 1 || rp.BwKHz/1000 > rp.Region.EndMHz-rp.Region.StartMHz+1e-9 {
-			continue // the firmware refuses a preset wider than the region's band
+		if err != nil || !rp.Region.Allows(p) {
+			continue
 		}
 		out = append(out, PresetOption{Preset: p.String(), Name: phy.Presets[p].Display, FrequencyMHz: rp.FrequencyMHz,
 			BwKHz: rp.BwKHz, SF: rp.SF, Current: lc.GetUsePreset() && lc.GetModemPreset() == p})
@@ -465,12 +464,7 @@ func (d *Device) decorateBeacon(v BeaconView) BeaconView {
 		if rp, err := phy.Resolve(phy.Options{Region: r, Preset: preset, PrimaryChannelName: cs.GetName()}); err == nil {
 			v.FrequencyMHz = rp.FrequencyMHz
 		}
-		for _, ch := range snap.Channels {
-			if ch != nil && ch.GetRole() != pb.Channel_DISABLED && v.Offer != "" &&
-				ch.GetSettings().GetName() == cs.GetName() && string(ch.GetSettings().GetPsk()) == string(cs.GetPsk()) {
-				v.Joined = true
-			}
-		}
+		v.Joined = v.Offer != "" && hasChannel(snap.Channels, cs)
 	}
 	return v
 }
@@ -783,7 +777,7 @@ func (d *Device) runScan(ctx, base context.Context, r *scanRun) {
 		}
 		d.mu.Unlock()
 		close(r.done)
-		d.m.publishStatus(d)
+		d.m.publishStatus(d, true)
 	}()
 	s := r.s
 	failed := ""
@@ -1108,6 +1102,9 @@ func (d *Device) homeMatches(lc *pb.Config_LoRaConfig, ch *pb.Channel) bool {
 // resumeRestore finishes the restore of a scan that was interrupted (MeshDeck restarted, or the node
 // dropped out and didn't come back in time). It runs each time the node connects.
 func (d *Device) resumeRestore() {
+	if len(d.unrestored()) == 0 {
+		return
+	}
 	d.mu.Lock()
 	if d.scan != nil || d.restoring || d.ctx == nil {
 		d.mu.Unlock()
@@ -1121,11 +1118,7 @@ func (d *Device) resumeRestore() {
 		d.restoring = false
 		d.mu.Unlock()
 	}()
-	for _, raw := range d.DiscoveryHistory() {
-		var s Discovery
-		if json.Unmarshal(raw, &s) != nil || s.Mode != "scan" || !s.Changed || s.Restored {
-			continue
-		}
+	for _, s := range d.unrestored() { // read again: a scan may have finished meanwhile
 		d.logf("warn", "discovery: scan %s didn't finish putting the node's settings back; restoring %s now", s.ID, s.Home.PresetName)
 		if s.State == "running" {
 			s.State, s.Stage = "failed", "Interrupted"
@@ -1134,10 +1127,10 @@ func (d *Device) resumeRestore() {
 					res.Status = "skipped"
 				}
 			}
-			rankResults(&s)
+			rankResults(s)
 		}
 		s.Current = -1
-		if err := d.restoreHome(ctx, &s); err != nil {
+		if err := d.restoreHome(ctx, s); err != nil {
 			d.logf("error", "discovery: restoring the node's settings failed: %v", err)
 			return
 		}
@@ -1145,10 +1138,22 @@ func (d *Device) resumeRestore() {
 		if s.Ended == 0 {
 			s.Ended = time.Now().UnixMilli()
 		}
-		d.saveDiscovery(&s)
-		raw, _ := json.Marshal(&s)
+		d.saveDiscovery(s)
+		raw, _ := json.Marshal(s)
 		d.m.bus.Publish("discovery", map[string]any{"device": d.cfg.ID, "session": json.RawMessage(raw)})
 	}
+}
+
+// unrestored lists the scans whose changes to the node haven't been undone.
+func (d *Device) unrestored() []*Discovery {
+	var out []*Discovery
+	for _, raw := range d.DiscoveryHistory() {
+		s := &Discovery{}
+		if json.Unmarshal(raw, s) == nil && s.Mode == "scan" && s.Changed && !s.Restored {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 // ------------------------------------------------------------------ ranking
@@ -1274,18 +1279,9 @@ func (d *Device) ApplyDiscovery(id, key string) error {
 	if err != nil {
 		return err
 	}
-	if cs != nil {
-		has := false
-		for _, ch := range snap.Channels {
-			if ch != nil && ch.GetRole() != pb.Channel_DISABLED && ch.GetSettings().GetName() == cs.GetName() &&
-				string(ch.GetSettings().GetPsk()) == string(cs.GetPsk()) {
-				has = true
-			}
-		}
-		if !has {
-			if _, err := d.addSecondary(&pb.ChannelSettings{Name: cs.GetName(), Psk: cs.GetPsk()}); err != nil {
-				return err
-			}
+	if cs != nil && !hasChannel(snap.Channels, cs) {
+		if _, err := d.addSecondary(&pb.ChannelSettings{Name: cs.GetName(), Psk: cs.GetPsk()}); err != nil {
+			return err
 		}
 	}
 	lc := proto.Clone(cur).(*pb.Config_LoRaConfig)

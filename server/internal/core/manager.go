@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -15,14 +14,14 @@ import (
 	"meshdeck/internal/store"
 )
 
-var jsonUnmarshal = json.Unmarshal
-
 // Manager owns every configured device.
 type Manager struct {
 	store *store.Store
 	bus   *Bus
 	logs  *Logs
 	ctx   context.Context
+
+	ops sync.Mutex // held while a device is added, changed or removed
 
 	mu      sync.Mutex
 	devices map[string]*Device
@@ -62,8 +61,10 @@ func (m *Manager) housekeeping() {
 		case <-m.ctx.Done():
 			return
 		case now := <-tick.C:
-			for _, d := range m.Devices() {
-				m.bus.Publish("status", m.withUnread(d.Status()))
+			if m.bus.Active() {
+				for _, d := range m.Devices() {
+					m.bus.Publish("status", m.withUnread(d.Status()))
+				}
 			}
 			if now.Sub(lastPrune) > time.Hour {
 				lastPrune = now
@@ -80,10 +81,13 @@ func (m *Manager) withUnread(s Status) Status {
 	return s
 }
 
-// publishStatus sends a device's status now, at most every 500 ms.
-func (m *Manager) publishStatus(d *Device) {
+// publishStatus sends a device's status now, at most every 500 ms unless force is set.
+func (m *Manager) publishStatus(d *Device, force bool) {
+	if !m.bus.Active() {
+		return // it's sent when someone connects
+	}
 	m.statusMu.Lock()
-	if time.Since(m.lastStatus[d.cfg.ID]) < 500*time.Millisecond {
+	if !force && time.Since(m.lastStatus[d.cfg.ID]) < 500*time.Millisecond {
 		m.statusMu.Unlock()
 		return
 	}
@@ -133,15 +137,15 @@ type DeviceInput struct {
 
 func normalize(in DeviceInput) (string, string, error) {
 	addr, err := mtclient.TCPAddress(in.Address)
-	if err != nil || mtclient.IsSerial(in.Address) {
+	if err != nil {
 		return "", "", fmt.Errorf("enter the device's network address as host or host:port (e.g. 192.168.1.50 or meshtastic.local:4403)")
 	}
 	name := strings.TrimSpace(in.Name)
 	if name == "" {
 		name = addr
 	}
-	if len(name) > 60 {
-		name = name[:60]
+	if r := []rune(name); len(r) > 60 {
+		name = string(r[:60])
 	}
 	return name, addr, nil
 }
@@ -152,20 +156,27 @@ func newID() string {
 	return "dev-" + hex.EncodeToString(b)
 }
 
+// addressFree reports an error when a device other than id already uses addr.
+func (m *Manager) addressFree(addr, id string) error {
+	for _, d := range m.Devices() {
+		if cfg := d.config(); cfg.Address == addr && cfg.ID != id {
+			return fmt.Errorf("%s is already added as %q", addr, cfg.Name)
+		}
+	}
+	return nil
+}
+
 // Add saves a new device and starts connecting to it.
 func (m *Manager) Add(in DeviceInput) (Status, error) {
 	name, addr, err := normalize(in)
 	if err != nil {
 		return Status{}, err
 	}
-	m.mu.Lock()
-	for _, d := range m.devices {
-		if d.cfg.Address == addr {
-			m.mu.Unlock()
-			return Status{}, fmt.Errorf("%s is already added as %q", addr, d.cfg.Name)
-		}
+	m.ops.Lock()
+	defer m.ops.Unlock()
+	if err := m.addressFree(addr, ""); err != nil {
+		return Status{}, err
 	}
-	m.mu.Unlock()
 	cfg := store.Device{ID: newID(), Name: name, Address: addr, Enabled: in.Enabled == nil || *in.Enabled, Created: time.Now().Unix()}
 	if err := m.store.PutDevice(cfg); err != nil {
 		return Status{}, err
@@ -183,11 +194,13 @@ func (m *Manager) Add(in DeviceInput) (Status, error) {
 
 // Update renames, re-addresses, enables or disables a device (reconnecting as needed).
 func (m *Manager) Update(id string, in DeviceInput) (Status, error) {
+	m.ops.Lock()
+	defer m.ops.Unlock()
 	d, err := m.Device(id)
 	if err != nil {
 		return Status{}, err
 	}
-	cfg := d.cfg
+	cfg := d.config()
 	if in.Address == "" {
 		in.Address = cfg.Address
 	}
@@ -196,6 +209,9 @@ func (m *Manager) Update(id string, in DeviceInput) (Status, error) {
 	}
 	name, addr, err := normalize(in)
 	if err != nil {
+		return Status{}, err
+	}
+	if err := m.addressFree(addr, cfg.ID); err != nil {
 		return Status{}, err
 	}
 	cfg.Name = name
@@ -218,7 +234,7 @@ func (m *Manager) Update(id string, in DeviceInput) (Status, error) {
 		d = nd
 	} else {
 		d.mu.Lock()
-		d.cfg = cfg
+		d.cfg.Name = name // nothing else has changed
 		d.mu.Unlock()
 	}
 	m.bus.Publish("devices", nil)
@@ -227,6 +243,8 @@ func (m *Manager) Update(id string, in DeviceInput) (Status, error) {
 
 // Remove disconnects a device and deletes everything recorded for it.
 func (m *Manager) Remove(id string) error {
+	m.ops.Lock()
+	defer m.ops.Unlock()
 	d, err := m.Device(id)
 	if err != nil {
 		return err
@@ -244,7 +262,7 @@ func (m *Manager) Remove(id string) error {
 	if err := m.store.DeleteDevice(id); err != nil {
 		return err
 	}
-	m.logs.Add("info", "meshdeck", "removed device %q", d.cfg.Name)
+	m.logs.Add("info", "meshdeck", "removed device %q", d.config().Name)
 	m.bus.Publish("devices", nil)
 	return nil
 }

@@ -52,6 +52,7 @@ CREATE TABLE IF NOT EXISTS messages (
 );
 CREATE INDEX IF NOT EXISTS messages_device_time ON messages(device, time);
 CREATE INDEX IF NOT EXISTS messages_packet ON messages(device, packet_id);
+CREATE INDEX IF NOT EXISTS messages_unread ON messages(device) WHERE direction = 'in' AND read = 0;
 CREATE TABLE IF NOT EXISTS packets (
 	seq INTEGER PRIMARY KEY AUTOINCREMENT,
 	device TEXT NOT NULL,
@@ -254,6 +255,9 @@ func (s *Store) Messages(device string, me uint32, c Conversation, beforeID int6
 	w, args := convWhere(me, c)
 	q := `WHERE device = ? AND ` + w
 	all := append([]any{device}, args...)
+	if limit <= 0 || limit > 1000 {
+		limit = 200
+	}
 	if beforeID > 0 {
 		q += ` AND id < ?`
 		all = append(all, beforeID)
@@ -310,6 +314,9 @@ func (s *Store) Conversations(device string, me uint32) ([]ConversationSummary, 
 		aggs = append(aggs, a)
 	}
 	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 	out := []ConversationSummary{}
 	for _, a := range aggs {
 		ms, err := s.queryMessages(`WHERE id = ?`, a.last)
@@ -353,16 +360,6 @@ func (s *Store) AddPacket(device string, t time.Time, port, direction, fromID st
 	return r.LastInsertId()
 }
 
-// UpdatePacketJSON rewrites a stored record (used to fill in its sequence number).
-func (s *Store) UpdatePacketJSON(seq int64, rec any) error {
-	b, err := json.Marshal(rec)
-	if err != nil {
-		return err
-	}
-	_, err = s.db.Exec(`UPDATE packets SET json = ? WHERE seq = ?`, string(b), seq)
-	return err
-}
-
 type PacketQuery struct {
 	Device string // "" = every device
 	Before int64  // seq, 0 = newest
@@ -371,7 +368,7 @@ type PacketQuery struct {
 	From   string
 }
 
-// Packets returns raw JSON records, newest first.
+// Packets returns raw JSON records with their sequence numbers filled in, newest first.
 func (s *Store) Packets(q PacketQuery) ([]json.RawMessage, error) {
 	where, args := "WHERE 1=1", []any{}
 	if q.Device != "" {
@@ -393,7 +390,7 @@ func (s *Store) Packets(q PacketQuery) ([]json.RawMessage, error) {
 	if q.Limit <= 0 || q.Limit > 1000 {
 		q.Limit = 200
 	}
-	rows, err := s.db.Query(`SELECT json FROM packets `+where+` ORDER BY seq DESC LIMIT ?`, append(args, q.Limit)...)
+	rows, err := s.db.Query(`SELECT json_set(json, '$.seq', seq) FROM packets `+where+` ORDER BY seq DESC LIMIT ?`, append(args, q.Limit)...)
 	if err != nil {
 		return nil, err
 	}
@@ -485,14 +482,50 @@ func (s *Store) TopSenders(device string, since time.Time, limit int) ([]TopSend
 
 // ------------------------------------------------------------------ nodes
 
+const putNode = `INSERT INTO nodes (device, num, last_heard, json) VALUES (?, ?, ?, ?)
+	ON CONFLICT(device, num) DO UPDATE SET last_heard = excluded.last_heard, json = excluded.json`
+
 func (s *Store) PutNode(device string, num uint32, lastHeard int64, node any) error {
 	b, err := json.Marshal(node)
 	if err != nil {
 		return err
 	}
-	_, err = s.db.Exec(`INSERT INTO nodes (device, num, last_heard, json) VALUES (?, ?, ?, ?)
-		ON CONFLICT(device, num) DO UPDATE SET last_heard = excluded.last_heard, json = excluded.json`, device, num, lastHeard, string(b))
+	_, err = s.db.Exec(putNode, device, num, lastHeard, string(b))
 	return err
+}
+
+// NodeRow is one node for ReplaceNodes.
+type NodeRow struct {
+	Num       uint32
+	LastHeard int64
+	Node      any
+}
+
+// ReplaceNodes swaps a device's whole node list in one go.
+func (s *Store) ReplaceNodes(device string, nodes []NodeRow) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`DELETE FROM nodes WHERE device = ?`, device); err != nil {
+		return err
+	}
+	st, err := tx.Prepare(putNode)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	for _, n := range nodes {
+		b, err := json.Marshal(n.Node)
+		if err != nil {
+			return err
+		}
+		if _, err := st.Exec(device, n.Num, n.LastHeard, string(b)); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 func (s *Store) DeleteNode(device string, num uint32) error {

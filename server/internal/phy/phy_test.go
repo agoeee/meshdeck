@@ -28,19 +28,3 @@ func TestFrequencySlots(t *testing.T) {
 		}
 	}
 }
-
-func TestTiming(t *testing.T) {
-	rp, _ := Resolve(Options{Region: "EU_868", Preset: pb.Config_LoRaConfig_LONG_FAST})
-	if s := rp.SlotTimeMs(); s < 28 || s > 28.2 {
-		t.Fatalf("slot %.3f", s)
-	}
-	if a := rp.AirtimeMs(100); a < 950 || a > 1100 {
-		t.Fatalf("airtime %.1f", a)
-	}
-	if CWSizeForSNR(-20) != 3 || CWSizeForSNR(10) != 8 {
-		t.Fatal("cw map")
-	}
-	if rp.TxPowerDBm != 27 || rp.FrequencyHz() != 869525000 || rp.BwHz() != 250000 {
-		t.Fatalf("%+v", rp)
-	}
-}

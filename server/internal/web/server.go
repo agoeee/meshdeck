@@ -149,7 +149,7 @@ func intParam(r *http.Request, name string, def int) int {
 
 func (s *Server) dev(r *http.Request) (*core.Device, error) { return s.m.Device(r.PathValue("id")) }
 
-// parseNode accepts !abcd1234, abcd1234 (hex) or a decimal node number.
+// parseNode accepts !abcd1234 or a decimal node number.
 func parseNode(v string) (uint32, error) {
 	v = strings.TrimSpace(v)
 	if v == "" {
@@ -530,12 +530,16 @@ func spa() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := strings.TrimPrefix(r.URL.Path, "/")
 		if p != "" {
-			if f, err := sub.Open(p); err == nil {
-				f.Close()
+			if st, err := fs.Stat(sub, p); err == nil && !st.IsDir() {
 				if strings.HasPrefix(p, "assets/") {
 					w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 				}
 				files.ServeHTTP(w, r)
+				return
+			}
+			// A page from before an update asks for scripts that are gone. It reloads when they're missing.
+			if strings.HasPrefix(p, "assets/") {
+				http.NotFound(w, r)
 				return
 			}
 		}

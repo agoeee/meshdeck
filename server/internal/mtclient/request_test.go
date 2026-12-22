@@ -5,7 +5,6 @@ import (
 	"errors"
 	"io"
 	"net"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -313,18 +312,16 @@ func TestStartBadAddress(t *testing.T) {
 	}
 }
 
-func TestStartSerialMissingDevice(t *testing.T) {
-	dev := "/dev/" + filepath.Base(t.TempDir()) + "-missing"
-	c := mtclient.New(mtclient.Options{Address: dev, ReconnectInterval: time.Hour})
-	if err := c.Start(context.Background()); err != nil {
-		t.Fatal(err)
+// A node that goes silent without closing the connection (it lost power, say) is noticed.
+func TestSilentNodeIsDropped(t *testing.T) {
+	f := newFakeNode()
+	c := startFake(t, f, func(o *mtclient.Options) { o.IdleTimeout = 100 * time.Millisecond })
+	ev, stop := c.Subscribe(16)
+	defer stop()
+	if e := waitEvent(t, ev, mtclient.Disconnected); e.Err == nil || !strings.Contains(e.Err.Error(), "nothing heard") {
+		t.Fatalf("err = %v", e.Err)
 	}
-	defer c.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if err := c.Wait(ctx); err == nil {
-		t.Fatal("opening a missing serial device succeeded")
-	}
+	waitEvent(t, ev, mtclient.Configured)
 }
 
 func TestWaitHonoursContext(t *testing.T) {

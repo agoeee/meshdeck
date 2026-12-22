@@ -48,8 +48,9 @@ async function load() {
   const id = d.value?.id
   if (!id) return
   try {
-    const s = await api.get<Stats>(dev(id, `/stats?window=${span.value}`))
-    if (d.value?.id === id) stats.value = s
+    const w = span.value
+    const s = await api.get<Stats>(dev(id, `/stats?window=${w}`))
+    if (d.value?.id === id && span.value === w) stats.value = s
   } catch {
     /* keep the last */
   }

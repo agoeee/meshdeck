@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -161,15 +162,15 @@ type Counters struct {
 
 // TracerouteResult is what the GUI gets when a traceroute answers (or fails).
 type TracerouteResult struct {
-	Device     string    `json:"device"`
-	Target     string    `json:"target"`
-	RequestID  uint32    `json:"request_id"`
-	Route      []string  `json:"route"`
-	SNRTowards []float64 `json:"snr_towards"`
-	RouteBack  []string  `json:"route_back"`
-	SNRBack    []float64 `json:"snr_back"`
-	Error      string    `json:"error,omitempty"`
-	Time       int64     `json:"time"`
+	Device     string     `json:"device"`
+	Target     string     `json:"target"`
+	RequestID  uint32     `json:"request_id"`
+	Route      []string   `json:"route"`
+	SNRTowards []*float64 `json:"snr_towards"` // null where a hop didn't report it
+	RouteBack  []string   `json:"route_back"`
+	SNRBack    []*float64 `json:"snr_back"`
+	Error      string     `json:"error,omitempty"`
+	Time       int64      `json:"time"`
 }
 
 type pending struct {
@@ -181,10 +182,13 @@ type pending struct {
 // Device is one configured network node and its live connection.
 type Device struct {
 	m      *Manager
-	cfg    store.Device
+	cfg    store.Device // the name can change (under mu); the rest is fixed
 	client *mtclient.Client
 	cancel context.CancelFunc
 	done   chan struct{}
+
+	// sendMu is held from sending a message until it's stored, so its ack can't be handled before that.
+	sendMu sync.Mutex
 
 	mu          sync.Mutex
 	state       string
@@ -208,7 +212,7 @@ func newDevice(m *Manager, cfg store.Device) *Device {
 	if raws, err := m.store.Nodes(cfg.ID); err == nil {
 		for _, r := range raws {
 			var n Node
-			if jsonUnmarshal(r, &n) == nil && n.Num != 0 {
+			if json.Unmarshal(r, &n) == nil && n.Num != 0 {
 				d.nodes[n.Num] = &n
 			}
 		}
@@ -217,6 +221,12 @@ func newDevice(m *Manager, cfg store.Device) *Device {
 }
 
 func (d *Device) ID() string { return d.cfg.ID }
+
+func (d *Device) config() store.Device {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.cfg
+}
 
 func (d *Device) logf(level, format string, args ...any) {
 	d.m.logs.Add(level, d.cfg.ID, format, args...)
@@ -229,7 +239,7 @@ func (d *Device) setState(state, errText string) {
 	}
 	d.state, d.lastErr = state, errText
 	d.mu.Unlock()
-	d.m.publishStatus(d)
+	d.m.publishStatus(d, true)
 }
 
 // start connects in the background.
@@ -339,9 +349,12 @@ func (d *Device) onConfigured() {
 	nodes := d.nodeListLocked()
 	d.mu.Unlock()
 
-	_ = d.m.store.DeleteNodes(d.cfg.ID)
-	for _, n := range nodes {
-		_ = d.m.store.PutNode(d.cfg.ID, n.Num, n.LastHeard, n)
+	rows := make([]store.NodeRow, len(nodes))
+	for i, n := range nodes {
+		rows[i] = store.NodeRow{Num: n.Num, LastHeard: n.LastHeard, Node: n}
+	}
+	if err := d.m.store.ReplaceNodes(d.cfg.ID, rows); err != nil {
+		d.logf("error", "saving the node list: %v", err)
 	}
 	name := snap.Self().GetUser().GetLongName()
 	d.logf("info", "connected to %s (%s, firmware %s, %d nodes)", name, store.NodeID(me), snap.Metadata.GetFirmwareVersion(), len(nodes))
@@ -381,7 +394,7 @@ func (d *Device) received(fr *pb.FromRadio) {
 	case *pb.FromRadio_Channel, *pb.FromRadio_Config, *pb.FromRadio_ModuleConfig, *pb.FromRadio_Metadata:
 		d.refreshSnap()
 		d.m.bus.Publish("channels", map[string]any{"device": d.cfg.ID})
-		d.m.publishStatus(d)
+		d.m.publishStatus(d, false)
 	case *pb.FromRadio_LogRecord:
 		lr := v.LogRecord
 		d.logf(logLevel(lr.GetLevel()), "%s%s", prefix(lr.GetSource()), lr.GetMessage())
@@ -492,7 +505,6 @@ func (d *Device) recordPacket(rec *Packet) {
 	seq, err := d.m.store.AddPacket(d.cfg.ID, time.UnixMilli(rec.Time), rec.Port, rec.Direction, rec.From, rec)
 	if err == nil {
 		rec.Seq = seq
-		_ = d.m.store.UpdatePacketJSON(seq, rec)
 	}
 	d.m.bus.Publish("packet", rec)
 }
@@ -563,7 +575,7 @@ func (d *Device) onText(p *pb.MeshPacket, data *pb.Data, me uint32) {
 	d.counters.MsgsIn++
 	d.mu.Unlock()
 	d.m.bus.Publish("message", m)
-	d.m.publishStatus(d)
+	d.m.publishStatus(d, false)
 }
 
 func (d *Device) onRouting(p *pb.MeshPacket, data *pb.Data, me uint32) {
@@ -594,6 +606,7 @@ func (d *Device) onRouting(p *pb.MeshPacket, data *pb.Data, me uint32) {
 		case pd.target != Broadcast && p.GetFrom() == pd.target:
 			status = "delivered"
 		}
+		d.waitStored()
 		d.mu.Lock()
 		if status == "failed" {
 			d.counters.AckFail++
@@ -677,7 +690,7 @@ func (d *Device) onTelemetry(p *pb.MeshPacket, data *pb.Data, me uint32) {
 		_ = d.m.store.AddSample(d.cfg.ID, now, s)
 		d.m.bus.Publish("sample", map[string]any{"device": d.cfg.ID, "sample": s})
 	}
-	d.m.publishStatus(d)
+	d.m.publishStatus(d, false)
 }
 
 func (d *Device) onTraceroute(p *pb.MeshPacket, data *pb.Data) {
@@ -711,13 +724,12 @@ func (d *Device) onTraceroute(p *pb.MeshPacket, data *pb.Data) {
 	d.m.bus.Publish("traceroute", res)
 }
 
-func snrs(v []int32) []float64 {
-	out := make([]float64, len(v))
+// snrs converts quarter-dB readings. -128 means the hop didn't report one.
+func snrs(v []int32) []*float64 {
+	out := make([]*float64, len(v))
 	for i, s := range v {
-		if s == -128 {
-			out[i] = 0
-		} else {
-			out[i] = float64(s) / 4
+		if s != -128 {
+			out[i] = ptr(float64(s) / 4)
 		}
 	}
 	return out
@@ -785,13 +797,7 @@ func (d *Device) SendText(to uint32, channel int, text string, replyID uint32, e
 	d.mu.Lock()
 	d.pending[pkt.Id] = pending{kind: "message", target: to, at: time.Now()}
 	d.mu.Unlock()
-	if _, err := d.client.SendPacket(pkt); err != nil {
-		d.mu.Lock()
-		delete(d.pending, pkt.Id)
-		d.mu.Unlock()
-		return nil, err
-	}
-	if err := d.m.store.AddMessage(m); err != nil {
+	if err := d.sendAndStore(pkt, m); err != nil {
 		return nil, err
 	}
 	d.mu.Lock()
@@ -803,8 +809,34 @@ func (d *Device) SendText(to uint32, channel int, text string, replyID uint32, e
 	rec.ChannelName = d.channelName(channel)
 	rec.Time = m.Time
 	d.recordPacket(rec)
-	d.m.bus.Publish("message", m)
 	return m, nil
+}
+
+func (d *Device) sendAndStore(pkt *pb.MeshPacket, m *store.Message) error {
+	d.sendMu.Lock()
+	defer d.sendMu.Unlock()
+	if _, err := d.client.SendPacket(pkt); err != nil {
+		d.forgetPending(pkt.Id)
+		return err
+	}
+	if err := d.m.store.AddMessage(m); err != nil {
+		return err
+	}
+	sent := *m
+	d.m.bus.Publish("message", &sent)
+	return nil
+}
+
+// waitStored waits for a message that is being sent to be in the store.
+func (d *Device) waitStored() {
+	d.sendMu.Lock()
+	defer d.sendMu.Unlock()
+}
+
+func (d *Device) forgetPending(id uint32) {
+	d.mu.Lock()
+	delete(d.pending, id)
+	d.mu.Unlock()
 }
 
 // Request sends a want_response packet of the given kind to a node: a traceroute, a position or
@@ -813,6 +845,9 @@ func (d *Device) Request(kind string, to uint32, channel int) (uint32, error) {
 	me, err := d.ready()
 	if err != nil {
 		return 0, err
+	}
+	if channel < 0 || channel > 7 {
+		return 0, errors.New("bad channel")
 	}
 	var data *pb.Data
 	switch kind {
@@ -851,6 +886,7 @@ func (d *Device) Request(kind string, to uint32, channel int) (uint32, error) {
 	d.pending[pkt.Id] = pending{kind: kind, target: to, at: time.Now()}
 	d.mu.Unlock()
 	if _, err := d.client.SendPacket(pkt); err != nil {
+		d.forgetPending(pkt.Id)
 		return 0, err
 	}
 	d.mu.Lock()

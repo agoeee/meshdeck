@@ -8,6 +8,7 @@ import PacketTable from '@/components/packets/PacketTable.vue'
 import PacketDrawer from '@/components/packets/PacketDrawer.vue'
 import Spinner from '@/components/ui/Spinner.vue'
 import { nodeLabel } from '@/store/live'
+import { toastError } from '@/composables/toast'
 import { portLabel } from '@/lib/format'
 
 const PORTS = ['TEXT_MESSAGE', 'POSITION', 'NODEINFO', 'TELEMETRY', 'ROUTING', 'TRACEROUTE', 'NEIGHBORINFO', 'WAYPOINT', 'RANGE_TEST', 'STORE_FORWARD', 'PAXCOUNTER', 'ENCRYPTED']
@@ -23,14 +24,19 @@ const PAGE = 200
 async function load(older = false) {
   const d = current.value
   if (!d) return
+  const wanted = port.value
+  const left = () => current.value?.id !== d.id || port.value !== wanted
   loading.value = true
   try {
     const before = older ? list.value[list.value.length - 1]?.seq : undefined
     const page = await api.get<Packet[]>(`/packets${qs({ device: d.id, port: port.value, before, limit: PAGE })}`)
+    if (left()) return
     list.value = older ? [...list.value, ...page] : page
     more.value = page.length === PAGE
+  } catch (e) {
+    if (!left()) toastError(e)
   } finally {
-    loading.value = false
+    if (!left()) loading.value = false
   }
 }
 onMounted(() => load())
@@ -41,7 +47,11 @@ const off = on('packet', (p) => {
   if (port.value && p.port !== port.value) return
   list.value = [p, ...list.value].slice(0, 2000)
 })
-onBeforeUnmount(off)
+const offResync = on('resync', () => void load())
+onBeforeUnmount(() => {
+  off()
+  offResync()
+})
 
 const shown = computed(() => {
   const term = q.value.trim().toLowerCase()

@@ -30,9 +30,11 @@ const dwellMin = ref(5)
 
 async function load() {
   if (!d.value) return
+  const id = d.value.id
   loading.value = !presets.value.length && !history.value.length
   try {
-    const p = await api.get<DiscoveryPage>(dev(d.value.id, '/discovery'))
+    const p = await api.get<DiscoveryPage>(dev(id, '/discovery'))
+    if (d.value?.id !== id) return
     presets.value = p.presets
     beacons.value = p.beacons
     active.value = p.active
@@ -50,7 +52,10 @@ async function load() {
 watch(() => d.value?.id, () => {
   presets.value = []
   history.value = []
+  beacons.value = []
+  active.value = null
   selected.value = new Set()
+  beaconTargets.value = new Set()
   viewing.value = null
   void load()
 }, { immediate: true })
@@ -240,7 +245,7 @@ const mapSelected = ref<string | null>(null)
 function report(s: Discovery): string {
   const lines = [
     `MeshDeck local mesh discovery · ${d.value?.name ?? s.device}`,
-    `${s.mode === 'analyze' ? 'Analysis' : 'Scan'} started ${dateTime(s.started)}, ${s.region}, ${Math.round(s.dwell_s / 60) || s.dwell_s + ' s'} min per setting`,
+    `${s.mode === 'analyze' ? 'Analysis' : 'Scan'} started ${dateTime(s.started)}, ${s.region}, ${s.dwell_s >= 60 ? `${Math.round(s.dwell_s / 60)} min` : `${s.dwell_s} s`} per setting`,
     s.home ? `Home: ${s.home.preset_name} · ${s.home.channel_name}, ${s.home.frequency_mhz.toFixed(3)} MHz${s.changed ? (s.restored ? ' (restored)' : ' (NOT restored yet)') : ''}` : '',
     `State: ${s.state}${s.error ? ` (${s.error})` : ''}`,
     '',

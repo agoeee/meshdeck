@@ -29,17 +29,21 @@ function go(s: string) {
   router.replace({ name: 'config', params: { section: s } })
 }
 
+let loadedFor = ''
 async function load() {
-  if (!d.value?.connected) {
-    values.value = null
-    return
-  }
-  loading.value = true
+  const id = d.value?.id
+  // Saving usually restarts the device: keep what's typed until it's back.
+  if (!id || id !== loadedFor) values.value = null
+  if (!id || !d.value?.connected) return
+  loading.value = !values.value
   try {
-    const [s, v] = await Promise.all([schema.value.length ? Promise.resolve(schema.value) : api.get<SchemaSection[]>('/schema'), api.get<ConfigValues>(dev(d.value.id, '/config'))])
+    const [s, v] = await Promise.all([schema.value.length ? Promise.resolve(schema.value) : api.get<SchemaSection[]>('/schema'), api.get<ConfigValues>(dev(id, '/config'))])
+    if (d.value?.id !== id) return
+    const keep = !!values.value && dirty.value
     schema.value = s
     values.value = v
-    resetDraft()
+    loadedFor = id
+    if (!keep) resetDraft()
   } catch (e) {
     toastError(e)
   } finally {

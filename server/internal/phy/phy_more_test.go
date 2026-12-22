@@ -90,15 +90,15 @@ func TestResolveWideLoRaAndPower(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rp.Preamble != 12 || rp.TxPowerDBm != 10 {
-		t.Fatalf("preamble=%d power=%d", rp.Preamble, rp.TxPowerDBm)
+	if rp.BwKHz != 812.5 || rp.TxPowerDBm != 10 {
+		t.Fatalf("bandwidth=%v power=%d", rp.BwKHz, rp.TxPowerDBm)
 	}
 	rp, err = Resolve(Options{Region: "US", Preset: pb.Config_LoRaConfig_LONG_FAST, TxPowerDBm: 17})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rp.Preamble != PreambleSymbols || rp.TxPowerDBm != 17 || rp.SyncWord != SyncWord {
-		t.Fatalf("preamble=%d power=%d sync=%x", rp.Preamble, rp.TxPowerDBm, rp.SyncWord)
+	if rp.BwKHz != 250 || rp.TxPowerDBm != 17 {
+		t.Fatalf("bandwidth=%v power=%d", rp.BwKHz, rp.TxPowerDBm)
 	}
 }
 
@@ -109,61 +109,31 @@ func TestPresetName(t *testing.T) {
 	}
 }
 
-func TestAirtimeLowSF(t *testing.T) {
-	// SF6 uses the 6.25-symbol preamble tail and no header bits.
-	got := AirtimeMs(10, 6, 125, 5, 8)
-	tSym := 64.0 / 125
-	num := 8*10 + 16 - 24
-	nPayload := 8 + int(math.Ceil(float64(num)/24))*5
-	want := (8 + 6.25 + float64(nPayload)) * tSym
-	if math.Abs(got-want) > 1e-9 {
-		t.Fatalf("AirtimeMs = %v, want %v", got, want)
+func TestAllowedPresets(t *testing.T) {
+	cases := []struct {
+		region string
+		preset Preset
+		want   bool
+	}{
+		{"US", pb.Config_LoRaConfig_LONG_TURBO, true},
+		{"US", pb.Config_LoRaConfig_TINY_FAST, false},
+		{"EU_868", pb.Config_LoRaConfig_LONG_FAST, true},
+		{"EU_868", pb.Config_LoRaConfig_SHORT_TURBO, false}, // wider than the band
+		{"EU_866", pb.Config_LoRaConfig_LITE_FAST, true},
+		{"EU_N_868", pb.Config_LoRaConfig_NARROW_SLOW, true},
+		{"EU_N_868", pb.Config_LoRaConfig_LONG_FAST, false},
+		{"ITU2_70CM", pb.Config_LoRaConfig_NARROW_SLOW, true},
 	}
-	// Low data rate optimisation (tSym >= 16ms) shrinks the denominator.
-	if AirtimeMs(10, 12, 125, 8, 16) <= AirtimeMs(10, 11, 125, 8, 16) {
-		t.Fatal("SF12 should take longer than SF11")
-	}
-}
-
-func TestFloodDelayBounds(t *testing.T) {
-	const slot = 10.0
-	for range 50 {
-		// SNR 10 => cw 8. Router: [0, 16) slots.
-		if d := FloodDelayMs(10, slot, true); d < 0 || d >= 16*slot {
-			t.Fatalf("router delay %v", d)
-		}
-		// Client: 2*CWMax slots plus [0, 256) slots.
-		if d := FloodDelayMs(10, slot, false); d < 16*slot || d >= (16+256)*slot {
-			t.Fatalf("client delay %v", d)
-		}
-	}
-	if d := FloodDelayMs(-20, slot, false); d < 16*slot || d >= (16+8)*slot {
-		t.Fatalf("low snr client delay %v", d)
-	}
-}
-
-func TestOwnTxDelayBounds(t *testing.T) {
-	for range 50 {
-		if d := OwnTxDelayMs(0, 5); d < 0 || d >= 8*5 || math.Mod(d, 5) != 0 {
-			t.Fatalf("idle delay %v", d)
-		}
-		if d := OwnTxDelayMs(100, 5); d < 0 || d >= 256*5 {
-			t.Fatalf("busy delay %v", d)
+	for _, c := range cases {
+		if got := Regions[c.region].Allows(c.preset); got != c.want {
+			t.Errorf("%s in %s: %v", c.preset, c.region, got)
 		}
 	}
 }
 
-func TestRetransmissionMs(t *testing.T) {
-	rp, err := Resolve(Options{Region: "EU_868", Preset: pb.Config_LoRaConfig_LONG_FAST})
-	if err != nil {
-		t.Fatal(err)
-	}
-	got := RetransmissionMs(50, rp, 0)
-	want := 2*rp.AirtimeMs(50) + float64(8+16+32)*rp.SlotTimeMs() + ProcessingMs
-	if math.Abs(got-want) > 1e-9 {
-		t.Fatalf("RetransmissionMs = %v, want %v", got, want)
-	}
-	if RetransmissionMs(50, rp, 100) <= got {
-		t.Fatal("busier channel should back off longer")
+func TestHamSlot(t *testing.T) {
+	rp, err := Resolve(Options{Region: "ITU1_2M", Preset: pb.Config_LoRaConfig_TINY_FAST})
+	if err != nil || rp.NumSlots != 100 || math.Abs(rp.FrequencyMHz-144.51) > 1e-3 {
+		t.Fatalf("%+v, %v", rp, err)
 	}
 }

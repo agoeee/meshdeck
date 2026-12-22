@@ -41,10 +41,12 @@ function convQuery(key: string) {
 }
 
 async function loadConversations() {
-  if (!d.value) return
+  const id = d.value?.id
+  if (!id) return
   loadingConvs.value = !conversations.value.length
   try {
-    conversations.value = await api.get<Conversation[]>(dev(d.value.id, '/conversations'))
+    const list = await api.get<Conversation[]>(dev(id, '/conversations'))
+    if (d.value?.id === id) conversations.value = list
   } catch (e) {
     toastError(e)
   } finally {
@@ -80,10 +82,14 @@ const convRows = computed<ConvRow[]>(() => {
 const PAGE = 60
 async function loadMessages(older = false) {
   if (!d.value || !convKey.value) return
+  const id = d.value.id
+  const key = convKey.value
+  const left = () => d.value?.id !== id || convKey.value !== key // another chat was opened meanwhile
   loadingMsgs.value = true
   const before = older && messages.value[0] ? messages.value[0].id : undefined
   try {
-    const page = await api.get<Message[]>(dev(d.value.id, `/messages${qs({ ...convQuery(convKey.value), before, limit: PAGE })}`))
+    const page = await api.get<Message[]>(dev(id, `/messages${qs({ ...convQuery(key), before, limit: PAGE })}`))
+    if (left()) return
     hasOlder.value = page.length === PAGE
     if (older) {
       const el = scroller.value
@@ -96,9 +102,9 @@ async function loadMessages(older = false) {
       await scrollToEnd()
     }
   } catch (e) {
-    toastError(e)
+    if (!left()) toastError(e)
   } finally {
-    loadingMsgs.value = false
+    if (!left()) loadingMsgs.value = false
   }
 }
 
@@ -159,8 +165,14 @@ const offMsg = on('message', (m) => {
     if (document.visibilityState === 'visible') markRead()
   }, 400)
 })
+// After a gap in the event stream, or the app was in the background.
+const offResync = on('resync', () => {
+  void loadConversations()
+  void loadMessages().then(markRead)
+})
 onBeforeUnmount(() => {
   offMsg()
+  offResync()
   clearTimeout(convTimer)
 })
 
@@ -213,6 +225,7 @@ async function send(body?: string, emoji = false) {
     const m = await api.post<Message>(dev(d.value.id, '/messages'), {
       to: c.kind === 'dm' ? c.to : '', channel: c.channel, text: t, reply_id: replyTo.value?.packet_id ?? 0, emoji,
     })
+    if (m.device !== d.value?.id || keyFor(m) !== convKey.value) return // another chat was opened meanwhile
     if (!messages.value.some((x) => x.id === m.id)) messages.value.push(m)
     if (!body) text.value = ''
     replyTo.value = null
