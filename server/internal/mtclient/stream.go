@@ -7,7 +7,7 @@ import (
 	"io"
 )
 
-// Stream protocol framing, shared by TCP (port 4403) and serial: 0x94 0xC3, a big-endian
+// Stream protocol framing: 0x94 0xC3, a big-endian
 // 16-bit length, then a ToRadio or FromRadio protobuf.
 const (
 	start1 = 0x94

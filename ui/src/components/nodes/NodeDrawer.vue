@@ -219,7 +219,7 @@ function hopChain(t: TracerouteEvent, back = false) {
               <div class="flex flex-wrap items-center gap-y-1">
                 <template v-for="(h, i) in hopChain(t, dir === 'back')" :key="i">
                   <span v-if="i" class="flex items-center px-1 text-2xs text-ink-3">
-                    <span class="mx-0.5 h-px w-3 bg-line" /><span :class="snrClass(h.snr)">{{ h.snr?.toFixed(1) }}</span><span class="mx-0.5 h-px w-3 bg-line" />
+                    <span class="mx-0.5 h-px w-3 bg-line" /><span :class="snrClass(h.snr)">{{ h.snr?.toFixed(1) ?? '?' }}</span><span class="mx-0.5 h-px w-3 bg-line" />
                   </span>
                   <span :class="['chip h-6 text-xs', h.label.local ? 'bg-brand/14 text-brand' : 'bg-surface-solid text-ink']" :title="h.label.long">{{ h.label.short }}</span>
                 </template>

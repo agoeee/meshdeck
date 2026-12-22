@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -64,7 +65,9 @@ func run(listen, dataDir string) error {
 	}
 	defer m.Close()
 
-	srv := &http.Server{Addr: listen, Handler: web.New(m, version).Handler(), ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Addr: listen, Handler: web.New(m, version).Handler(), ReadHeaderTimeout: 10 * time.Second,
+		// Ends the open event streams on shutdown, which would otherwise hold it up.
+		BaseContext: func(net.Listener) context.Context { return ctx }}
 	errc := make(chan error, 1)
 	go func() { errc <- srv.ListenAndServe() }()
 	logs.Add("info", "meshdeck", "listening on %s", listen)

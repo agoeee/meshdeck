@@ -124,6 +124,7 @@ export async function refreshPackets() {
   const d = current.value
   if (!d) return
   const list = await api.get<Packet[]>(`/packets?limit=150&device=${encodeURIComponent(d.id)}`)
+  if (current.value?.id !== d.id) return
   packets.value = list.map((p) => markRaw(p))
 }
 
@@ -152,7 +153,13 @@ export function connect() {
   disconnect()
   const es = new EventSource(API_BASE + '/events')
   source = es
-  es.onopen = () => (live.connected = true)
+  let opened = false
+  es.onopen = () => {
+    live.connected = true
+    // The browser reconnects by itself after a dropped connection, but what was sent meanwhile is lost.
+    if (opened) void resync()
+    opened = true
+  }
   es.onerror = () => {
     live.connected = false
     if (es.readyState === EventSource.CLOSED) {
@@ -286,6 +293,16 @@ document.addEventListener('visibilitychange', () => {
     connect()
     void resync()
   }
+})
+
+// The same goes for a page the browser keeps for its Back button: a few of those, and nothing loads any more.
+window.addEventListener('pagehide', () => {
+  if (started) disconnect()
+})
+window.addEventListener('pageshow', (e) => {
+  if (!e.persisted || !started) return
+  connect()
+  void resync()
 })
 
 // ---------------------------------------------------------------- lookups

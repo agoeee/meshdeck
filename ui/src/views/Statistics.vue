@@ -18,7 +18,9 @@ async function load() {
   const id = d.value?.id
   if (!id) return
   try {
-    stats.value = await api.get<Stats>(dev(id, `/stats?window=${win.value}`))
+    const w = win.value
+    const s = await api.get<Stats>(dev(id, `/stats?window=${w}`))
+    if (d.value?.id === id && win.value === w) stats.value = s
   } catch {
     /* keep */
   }
@@ -29,7 +31,11 @@ onMounted(() => {
   timer = window.setInterval(load, 60_000)
 })
 onBeforeUnmount(() => clearInterval(timer))
-watch([win, () => d.value?.id], load)
+watch(win, load)
+watch(() => d.value?.id, () => {
+  stats.value = null
+  load()
+})
 
 // Fill empty buckets so the bars are evenly spaced in time.
 const buckets = computed(() => {

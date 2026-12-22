@@ -219,13 +219,10 @@ func TestAddresses(t *testing.T) {
 			t.Errorf("mtclient.TCPAddress(%q) = %q, %v", in, got, err)
 		}
 	}
-	for _, bad := range []string{" ", "a:b:c:d", "pi.local:0", "pi.local:99999", ":4403"} {
+	for _, bad := range []string{" ", "a:b:c:d", "pi.local:0", "pi.local:99999", ":4403", "/dev/ttyACM0", "http://pi.local"} {
 		if _, err := mtclient.TCPAddress(bad); err == nil {
 			t.Errorf("%q accepted", bad)
 		}
-	}
-	if !mtclient.IsSerial("/dev/ttyACM0") || mtclient.IsSerial("192.168.1.5") {
-		t.Error("IsSerial")
 	}
 }
 

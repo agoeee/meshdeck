@@ -24,10 +24,11 @@ async function load() {
     url.value = ''
     return
   }
+  const id = d.value.id
   loading.value = !slots.value.length
   try {
-    const id = d.value.id
     const [s, u] = await Promise.all([api.get<ChannelSlot[]>(dev(id, '/channels')), api.get<{ url: string }>(dev(id, `/channel-url?all=${shareAll.value ? 1 : 0}`))])
+    if (d.value?.id !== id) return
     slots.value = s
     url.value = u.url
   } catch (e) {

@@ -36,6 +36,13 @@ func (b *Bus) Subscribe() (<-chan Event, func()) {
 	}
 }
 
+// Active reports whether anyone is listening.
+func (b *Bus) Active() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return len(b.subs) > 0
+}
+
 func (b *Bus) Publish(typ string, data any) {
 	b.mu.Lock()
 	defer b.mu.Unlock()

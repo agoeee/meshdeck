@@ -1,15 +1,5 @@
 export const BROADCAST = '!ffffffff'
 
-/**
- * A URL that is safe to put in an href. Anything but http(s) — javascript:, data:, a custom
- * scheme — comes back undefined, so the link renders as plain text rather than running in this
- * page with the operator's session.
- */
-export function safeLink(url?: string): string | undefined {
-  if (!url) return undefined
-  return /^https?:\/\//i.test(url.trim()) ? url : undefined
-}
-
 export function relTime(t: number, now = Date.now()): string {
   if (!t) return 'never'
   const s = Math.max(0, Math.round((now - t) / 1000))
@@ -61,19 +51,6 @@ export function num(v: number | null | undefined, digits = 1): string {
   return v.toLocaleString(undefined, { maximumFractionDigits: digits })
 }
 
-/** Airtime of one packet: whole milliseconds below 10 s ("928 ms"), seconds above. */
-export function airtime(ms: number | null | undefined): string {
-  if (ms == null || !Number.isFinite(ms)) return '—'
-  return ms < 10_000 ? `${num(ms, 0)} ms` : `${num(ms / 1000, 1)} s`
-}
-
-export function seconds(ms: number): string {
-  if (ms < 1000) return `${Math.round(ms)} ms`
-  if (ms < 60_000) return `${(ms / 1000).toFixed(1)} s`
-  if (ms < 3_600_000) return `${(ms / 60_000).toFixed(1)} min`
-  return `${(ms / 3_600_000).toFixed(1)} h`
-}
-
 export function hex(n: number, width = 8): string {
   return '0x' + (n >>> 0).toString(16).padStart(width, '0')
 }
@@ -114,10 +91,6 @@ export function nodeHue(id: string): number {
   let h = 0
   for (let i = 0; i < id.length; i++) h = (h * 31 + (id.codePointAt(i) ?? 0)) >>> 0
   return h % 360
-}
-
-export function pct(v: number, d = 1): string {
-  return `${v.toFixed(d)}%`
 }
 
 export function snrClass(snr: number | null): string {

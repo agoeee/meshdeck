@@ -1,7 +1,6 @@
 package core
 
 import (
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -44,21 +43,7 @@ type Packet struct {
 	RequestID   uint32   `json:"request_id,omitempty"`
 }
 
-func portName(p pb.PortNum) string {
-	n := strings.TrimSuffix(p.String(), "_APP")
-	return n
-}
-
-// PortLabel is a friendly name for a port ("TEXT_MESSAGE" → "Text Message").
-func PortLabel(p string) string {
-	words := strings.Split(strings.ToLower(p), "_")
-	for i, w := range words {
-		if w != "" {
-			words[i] = strings.ToUpper(w[:1]) + w[1:]
-		}
-	}
-	return strings.Join(words, " ")
-}
+func portName(p pb.PortNum) string { return strings.TrimSuffix(p.String(), "_APP") }
 
 func newPacket(device string, p *pb.MeshPacket, direction, kind string) *Packet {
 	r := &Packet{
@@ -239,5 +224,3 @@ func payloadJSON(d *pb.Data) any {
 	}
 	return PBJSON(m)
 }
-
-func b64(b []byte) string { return base64.StdEncoding.EncodeToString(b) }

@@ -17,7 +17,6 @@ import (
 
 	pb "meshdeck/api/meshtastic"
 	"meshdeck/internal/mtclient"
-	"meshdeck/internal/wire"
 )
 
 // Node is one fake node. Change its fields under Update; a new connection sees the change.
@@ -402,13 +401,18 @@ func (n *Node) setConfig(cfg *pb.Config) bool {
 	}
 	if sec := cfg.GetSecurity(); sec != nil && !bytes.Equal(sec.GetPublicKey(), n.config.GetSecurity().GetPublicKey()) {
 		n.newKey = sec.GetPublicKey() // the node number follows the key (2.8)
-		if !wire.Clamped(sec.GetPrivateKey()) {
+		if !clamped(sec.GetPrivateKey()) {
 			// 2.8 replaces an unclamped key with a new one when it boots.
 			n.newKey = []byte(fmt.Sprintf("regenerated key %d", n.dials))
 		}
 	}
 	mergeConfig(n.config, cfg)
 	return true
+}
+
+// clamped reports whether an X25519 private key is in clamped form.
+func clamped(priv []byte) bool {
+	return len(priv) == 32 && priv[0]&7 == 0 && priv[31]&128 == 0 && priv[31]&64 != 0
 }
 
 // commitEdit applies a pending key change, which takes a new node number, and reports whether

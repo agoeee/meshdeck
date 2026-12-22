@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -221,13 +222,10 @@ func (d *Device) SetOwner(o OwnerView) error {
 	if len(o.LongName) > 39 {
 		return errors.New("long name is at most 39 bytes")
 	}
-	if len([]rune(o.ShortName)) > 4 || len(o.ShortName) > 4 {
-		return errors.New("short name is at most 4 characters")
+	if len(o.ShortName) > 4 {
+		return errors.New("short name is at most 4 bytes (one emoji, or 4 letters)")
 	}
-	u := &pb.User{LongName: o.LongName, ShortName: o.ShortName, IsLicensed: o.IsLicensed}
-	if o.IsUnmessagable {
-		u.IsUnmessagable = &o.IsUnmessagable
-	}
+	u := &pb.User{LongName: o.LongName, ShortName: o.ShortName, IsLicensed: o.IsLicensed, IsUnmessagable: &o.IsUnmessagable}
 	if _, err := d.Admin(&pb.AdminMessage{PayloadVariant: &pb.AdminMessage_SetOwner{SetOwner: u}}); err != nil {
 		return err
 	}
@@ -349,6 +347,7 @@ func (d *Device) SetChannel(index int, in ChannelInput) error {
 	if index != 0 && pb.Channel_Role(role) == pb.Channel_PRIMARY {
 		return errors.New("only channel 0 can be primary")
 	}
+	in.Name = strings.TrimSpace(in.Name)
 	if len(in.Name) > 11 {
 		return errors.New("channel names are at most 11 bytes")
 	}
@@ -357,7 +356,7 @@ func (d *Device) SetChannel(index int, in ChannelInput) error {
 		return err
 	}
 	ch := &pb.Channel{Index: int32(index), Role: pb.Channel_Role(role), Settings: &pb.ChannelSettings{
-		Name: strings.TrimSpace(in.Name), Psk: psk, UplinkEnabled: in.Uplink, DownlinkEnabled: in.Downlink,
+		Name: in.Name, Psk: psk, UplinkEnabled: in.Uplink, DownlinkEnabled: in.Downlink,
 		ModuleSettings: &pb.ModuleSettings{PositionPrecision: in.PositionPrecision, IsMuted: in.Muted},
 	}}
 	if ch.Role == pb.Channel_DISABLED {
@@ -394,7 +393,7 @@ func (d *Device) ChannelURL(includeSecondary bool) (string, error) {
 }
 
 // ImportChannels applies a meshtastic.org/e/# link: replace sets every slot (and the LoRa
-// settings) from it; add appends its channels to free secondary slots.
+// settings) from it; add puts the channels the device doesn't have yet into free secondary slots.
 func (d *Device) ImportChannels(url string, replace bool) error {
 	if err := d.notScanning(); err != nil {
 		return err
@@ -417,9 +416,10 @@ func (d *Device) ImportChannels(url string, replace bool) error {
 	if snap.Config == nil {
 		return ErrOffline
 	}
-	admin := func(m *pb.AdminMessage) error { _, err := d.Admin(m); return err }
-	if err := admin(&pb.AdminMessage{PayloadVariant: &pb.AdminMessage_BeginEditSettings{BeginEditSettings: true}}); err != nil {
-		return err
+	// Work out every change first: once the edit has begun, the device saves nothing until it's committed.
+	var edits []*pb.AdminMessage
+	setChannel := func(ch *pb.Channel) {
+		edits = append(edits, &pb.AdminMessage{PayloadVariant: &pb.AdminMessage_SetChannel{SetChannel: ch}})
 	}
 	if replace {
 		for i := 0; i < 8; i++ {
@@ -431,44 +431,61 @@ func (d *Device) ImportChannels(url string, replace bool) error {
 					ch.Role = pb.Channel_PRIMARY
 				}
 			}
-			if err := admin(&pb.AdminMessage{PayloadVariant: &pb.AdminMessage_SetChannel{SetChannel: ch}}); err != nil {
-				return err
-			}
+			setChannel(ch)
 		}
 		if set.LoraConfig != nil {
-			lc := proto.Clone(set.LoraConfig).(*pb.Config_LoRaConfig)
-			if err := admin(&pb.AdminMessage{PayloadVariant: &pb.AdminMessage_SetConfig{SetConfig: &pb.Config{PayloadVariant: &pb.Config_Lora{Lora: lc}}}}); err != nil {
-				return err
-			}
+			edits = append(edits, &pb.AdminMessage{PayloadVariant: &pb.AdminMessage_SetConfig{SetConfig: &pb.Config{PayloadVariant: &pb.Config_Lora{Lora: set.LoraConfig}}}})
 		}
 	} else {
-		next := 0
-		used := map[int]bool{}
-		for i, ch := range snap.Channels {
-			if ch != nil && ch.GetRole() != pb.Channel_DISABLED {
-				used[i] = true
+		var free []int32
+		for i := 1; i < 8; i++ {
+			if i >= len(snap.Channels) || snap.Channels[i] == nil || snap.Channels[i].GetRole() == pb.Channel_DISABLED {
+				free = append(free, int32(i))
 			}
 		}
 		for _, s := range set.Settings {
-			for next < 8 && (next == 0 || used[next]) {
-				next++
+			if hasChannel(snap.Channels, s) {
+				continue
 			}
-			if next >= 8 {
-				return errors.New("no free channel slots")
+			if len(free) == 0 {
+				return errors.New("not enough free channel slots")
 			}
-			ch := &pb.Channel{Index: int32(next), Role: pb.Channel_SECONDARY, Settings: s}
-			if err := admin(&pb.AdminMessage{PayloadVariant: &pb.AdminMessage_SetChannel{SetChannel: ch}}); err != nil {
-				return err
-			}
-			used[next] = true
+			setChannel(&pb.Channel{Index: free[0], Role: pb.Channel_SECONDARY, Settings: s})
+			free = free[1:]
+		}
+		if len(edits) == 0 {
+			return errors.New("the device already has every channel in this link")
 		}
 	}
-	if err := admin(&pb.AdminMessage{PayloadVariant: &pb.AdminMessage_CommitEditSettings{CommitEditSettings: true}}); err != nil {
+
+	if _, err := d.Admin(&pb.AdminMessage{PayloadVariant: &pb.AdminMessage_BeginEditSettings{BeginEditSettings: true}}); err != nil {
 		return err
 	}
-	d.logf("info", "imported %d channel(s) from a link", len(set.Settings))
+	var failed error
+	for _, m := range edits {
+		if _, failed = d.Admin(m); failed != nil {
+			break
+		}
+	}
+	// Also after a failure, or the device would keep every later change to itself.
+	_, err = d.Admin(&pb.AdminMessage{PayloadVariant: &pb.AdminMessage_CommitEditSettings{CommitEditSettings: true}})
 	d.reloadSoon()
+	if err := errors.Join(failed, err); err != nil {
+		return err
+	}
+	d.logf("info", "imported channels from a link (%d changes)", len(edits))
 	return nil
+}
+
+// hasChannel reports whether an enabled slot already has this name and key.
+func hasChannel(chs []*pb.Channel, s *pb.ChannelSettings) bool {
+	for _, ch := range chs {
+		if ch != nil && ch.GetRole() != pb.Channel_DISABLED && ch.GetSettings().GetName() == s.GetName() &&
+			string(ch.GetSettings().GetPsk()) == string(s.GetPsk()) {
+			return true
+		}
+	}
+	return false
 }
 
 // ------------------------------------------------------------------ actions
@@ -540,11 +557,17 @@ func (d *Device) NodeAction(num uint32, action string) error {
 
 // SetFixedPosition sets (or with nil clears) the device's fixed position.
 func (d *Device) SetFixedPosition(lat, lon *float64, alt int32) error {
+	if err := d.notScanning(); err != nil {
+		return err
+	}
 	var m *pb.AdminMessage
 	if lat == nil || lon == nil {
 		m = &pb.AdminMessage{PayloadVariant: &pb.AdminMessage_RemoveFixedPosition{RemoveFixedPosition: true}}
 	} else {
-		la, lo := int32(*lat*1e7), int32(*lon*1e7)
+		if math.Abs(*lat) > 90 || math.Abs(*lon) > 180 {
+			return errors.New("latitude goes from -90 to 90 and longitude from -180 to 180")
+		}
+		la, lo := int32(math.Round(*lat*1e7)), int32(math.Round(*lon*1e7))
 		m = &pb.AdminMessage{PayloadVariant: &pb.AdminMessage_SetFixedPosition{SetFixedPosition: &pb.Position{LatitudeI: &la, LongitudeI: &lo, Altitude: &alt}}}
 	}
 	if _, err := d.Admin(m); err != nil {

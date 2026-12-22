@@ -176,9 +176,9 @@ export interface TracerouteEvent {
   target: string
   request_id: number
   route: string[] | null
-  snr_towards: number[] | null
+  snr_towards: (number | null)[] | null
   route_back: string[] | null
-  snr_back: number[] | null
+  snr_back: (number | null)[] | null
   error?: string
   time: number
 }

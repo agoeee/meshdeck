@@ -1,5 +1,5 @@
 // Package mtclient is a client for the Meshtastic client API (the "phone API"): the stream protocol
-// a board speaks over USB serial and meshtasticd speaks on TCP port 4403. A Client connects, runs
+// boards on WiFi or Ethernet and meshtasticd speak on TCP port 4403. A Client connects, runs
 // the want_config handshake, mirrors the node's configuration, channels and node database, and
 // reconnects by itself when the link drops or the node reboots.
 package mtclient
@@ -12,19 +12,19 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
-	"go.bug.st/serial"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
 	pb "meshdeck/api/meshtastic"
 )
 
-// DefaultPort is meshtasticd's API port.
+// DefaultPort is the node's API port.
 const DefaultPort = 4403
 
 // ErrNotConnected is returned by sends while the node is not connected and configured.
@@ -32,25 +32,19 @@ var ErrNotConnected = errors.New("mtclient: node not connected")
 
 // Options configures a Client. Zero values pick the defaults noted on each field.
 type Options struct {
-	// Address is host:port (or just host, port 4403) for TCP, or a serial device such as
-	// /dev/ttyACM0 or /dev/serial/by-id/….
+	// Address is host:port, or just host for port 4403.
 	Address string
-	Baud    int // serial only, default 115200
 
 	// Dial opens the transport; the default dials Address. Tests substitute a fake node.
 	Dial func(ctx context.Context) (io.ReadWriteCloser, error)
 
 	ConfigTimeout     time.Duration // handshake limit, default 60s (a board with a full node DB is slow)
 	Heartbeat         time.Duration // default 60s; the firmware drops idle API clients
+	IdleTimeout       time.Duration // default 3m; the node answers every heartbeat, so silence means it's gone
 	ReconnectInterval time.Duration // first retry, doubling to 30s; default 1s
 	RequestTimeout    time.Duration // admin replies and acks, default 15s
 
 	Logf func(format string, args ...any)
-}
-
-// IsSerial reports whether addr names a serial device rather than a TCP address.
-func IsSerial(addr string) bool {
-	return strings.HasPrefix(addr, "/dev/") || strings.HasPrefix(addr, "COM")
 }
 
 // TCPAddress normalises host or host:port to host:port, adding the default port.
@@ -67,7 +61,7 @@ func TCPAddress(addr string) (string, error) {
 		}
 		host, port, err = net.SplitHostPort(fmt.Sprintf("%s:%d", bare, DefaultPort))
 	}
-	if n, perr := strconv.Atoi(port); err != nil || host == "" || perr != nil || n < 1 || n > 65535 ||
+	if n, perr := strconv.Atoi(port); err != nil || host == "" || perr != nil || n < 1 || n > 65535 || strings.ContainsAny(host, "/ ") ||
 		(strings.Contains(host, ":") && net.ParseIP(host) == nil) {
 		return "", fmt.Errorf("mtclient: bad address %q", addr)
 	}
@@ -141,11 +135,9 @@ func New(o Options) *Client {
 	}
 	def(&o.ConfigTimeout, 60*time.Second)
 	def(&o.Heartbeat, 60*time.Second)
+	def(&o.IdleTimeout, 3*time.Minute)
 	def(&o.ReconnectInterval, time.Second)
 	def(&o.RequestTimeout, 15*time.Second)
-	if o.Baud == 0 {
-		o.Baud = 115200
-	}
 	if o.Logf == nil {
 		o.Logf = func(string, ...any) {
 			// No logger given: drop the messages.
@@ -158,20 +150,13 @@ func New(o Options) *Client {
 // Start connects in the background and keeps reconnecting until Close or ctx ends.
 func (c *Client) Start(ctx context.Context) error {
 	if c.opts.Dial == nil {
-		if IsSerial(c.opts.Address) {
-			dev, baud := c.opts.Address, c.opts.Baud
-			c.opts.Dial = func(context.Context) (io.ReadWriteCloser, error) {
-				return serial.Open(dev, &serial.Mode{BaudRate: baud, DataBits: 8, Parity: serial.NoParity, StopBits: serial.OneStopBit})
-			}
-		} else {
-			addr, err := TCPAddress(c.opts.Address)
-			if err != nil {
-				return err
-			}
-			c.opts.Dial = func(ctx context.Context) (io.ReadWriteCloser, error) {
-				d := net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}
-				return d.DialContext(ctx, "tcp", addr)
-			}
+		addr, err := TCPAddress(c.opts.Address)
+		if err != nil {
+			return err
+		}
+		c.opts.Dial = func(ctx context.Context) (io.ReadWriteCloser, error) {
+			d := net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}
+			return d.DialContext(ctx, "tcp", addr)
 		}
 	}
 	ctx, c.cancel = context.WithCancel(ctx)
@@ -502,19 +487,29 @@ func (c *Client) session(ctx context.Context) (configured bool, err error) {
 	defer heartbeat.Stop()
 	go c.sendHeartbeats(sctx, conn, heartbeat.C)
 
+	// A node that loses power doesn't close its connection, which would then look fine for many minutes.
+	alive := func() {
+		if d, ok := conn.(interface{ SetReadDeadline(time.Time) error }); ok {
+			_ = d.SetReadDeadline(time.Now().Add(c.opts.IdleTimeout))
+		}
+	}
+	alive()
 	rerr := ReadFrames(conn, func(b []byte) bool {
+		alive()
 		return c.handleFrame(b, hs, func() {
 			configTimer.Stop()
 			configured = true
 		})
 	})
-	c.detach(rerr)
 	if rerr == nil {
 		rerr = errors.New("node rebooted")
+	} else if errors.Is(rerr, os.ErrDeadlineExceeded) {
+		rerr = fmt.Errorf("nothing heard from the node for %v", c.opts.IdleTimeout)
 	}
 	if !configured && sctx.Err() != nil && ctx.Err() == nil {
 		rerr = fmt.Errorf("no config within %v", c.opts.ConfigTimeout)
 	}
+	c.detach(rerr)
 	return configured, rerr
 }
 
