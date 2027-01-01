@@ -19,38 +19,18 @@ MeshDeck is GPL-3.0, like RepeaterTastic, whose UI and Meshtastic client code it
 
 ## Install on Umbrel
 
-1. Create a **public** GitHub repository named `meshdeck` under the `agoeee` account, then push this folder to it:
-
-   ```sh
-   cd ~/meshdeck
-   git init -b main
-   git add .
-   git commit -m "MeshDeck 0.1.0"
-   git remote add origin https://github.com/agoeee/meshdeck.git
-   git push -u origin main
-   git tag v0.1.0 && git push origin v0.1.0
-   ```
-
-2. Wait for the **Build image** workflow to finish under the repository's **Actions** tab. The tag builds `ghcr.io/agoeee/meshdeck:0.1.0` for amd64 and arm64.
-3. Make the image public: on GitHub open **Packages → meshdeck → Package settings → Change visibility → Public**. Umbrel can't pull a private image.
-4. In Umbrel open **App Store → ⋯ (top right) → Community App Stores**, paste `https://github.com/agoeee/meshdeck` and add it.
-5. Install **MeshDeck** from the agoeee store and open it.
-6. Click **Add device** and enter your node's IP address or hostname (for example `192.168.1.50`, or `node.local:4403`).
+1. In Umbrel open **App Store → ⋯ (top right) → Community App Stores**, paste `https://github.com/agoeee/meshdeck` and add it.
+2. Install **MeshDeck** from the agoeee store and open it.
+3. Click **Add device** and enter your node's IP address or hostname (for example `192.168.1.50`, or `node.local:4403`).
    The node needs WiFi or Ethernet turned on in its network settings.
 
-MeshDeck runs behind Umbrel's login and has no login of its own.
+MeshDeck runs behind Umbrel's login and has no login of its own. Don't open its port to the internet.
 
-### If you use another GitHub account or repository name
+## More documentation
 
-- Replace `agoeee` in `umbrel-app-store.yml`, in the folder name `agoeee-meshdeck`, and in the `id`, URLs and `APP_HOST` in that folder's two files.
-- The image is always published as `ghcr.io/<owner>/meshdeck`. Change the `image:` line in `docker-compose.yml` to match.
-
-### Releasing an update
-
-1. Bump `version` in `agoeee-meshdeck/umbrel-app.yml`, the image tag in `agoeee-meshdeck/docker-compose.yml`, and `releaseNotes`.
-2. Commit and push, then tag `vX.Y.Z` and push the tag.
-
-Umbrel offers the update once it has refreshed the store and the new image exists.
+- [How it works](docs/HOW-IT-WORKS.md): the server, the radio connection, discovery scans, and where to change things
+- [API](docs/API.md): every address the server answers, and its live event stream
+- [Building and releasing](docs/DEVELOPMENT.md): releases, updating the Meshtastic protobufs, and publishing under another account
 
 ## Development
 
